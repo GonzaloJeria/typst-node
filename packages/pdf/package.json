@@ -1,6 +1,6 @@
 {
   "name": "@typdf/pdf",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "HTML/CSS and Handlebars + Tailwind templates to PDF in Node.js without Chromium, powered by Typst. CLI with live preview.",
   "keywords": [
     "pdf",
