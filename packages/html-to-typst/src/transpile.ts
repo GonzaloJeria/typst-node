@@ -40,6 +40,9 @@ export interface TranspileResult {
   fontFaces: FontFace[];
 }
 
+/** A conversion without the Typst source: the IR, before it is emitted. */
+export type IrResult = Omit<TranspileResult, "source">;
+
 export interface FontFace {
   family: string;
   url: string;
@@ -59,6 +62,15 @@ function usableFontFaces(faces: Stylesheet["fontFaces"], warnings: Set<string>):
 }
 
 export function htmlToTypst(html: string, options: TranspileOptions = {}): TranspileResult {
+  const result = htmlToIr(html, options);
+  return { source: emitDocument(result.document), ...result };
+}
+
+/**
+ * Converts HTML to the Typst IR without emitting the source, for callers that
+ * change the document first (e.g. map images to files) and emit it once.
+ */
+export function htmlToIr(html: string, options: TranspileOptions = {}): IrResult {
   const doc = parse(html);
   // Minimal user-agent defaults for presentational tags not mapped to IR nodes.
   // User-agent rules go in the first (weakest) cascade layer, below every author rule.
@@ -143,7 +155,7 @@ export function htmlToTypst(html: string, options: TranspileOptions = {}): Trans
   const found = new Set<string>();
   mapImages(document, (src) => (found.add(src), src));
   const assets = [...found];
-  return { source: emitDocument(document), document, warnings, assets, fontFaces };
+  return { document, warnings, assets, fontFaces };
 }
 
 /**

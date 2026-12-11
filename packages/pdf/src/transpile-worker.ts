@@ -4,7 +4,7 @@
  * convert in parallel. See `TranspilePool`.
  */
 import { parentPort } from "node:worker_threads";
-import { composeToTypst, htmlToTypst, type ComposeInput, type TranspileOptions } from "@typdf/html-to-typst";
+import { composeToIr, htmlToIr, type ComposeInput, type TranspileOptions } from "@typdf/html-to-typst";
 
 export interface TranspileJob {
   id: number;
@@ -14,8 +14,8 @@ export interface TranspileJob {
 
 parentPort?.on("message", ({ id, input, options }: TranspileJob) => {
   try {
-    const { document, warnings, assets, fontFaces } = typeof input === "string" ? htmlToTypst(input, options) : composeToTypst(input, options);
-    parentPort!.postMessage({ id, ok: true, result: { document, warnings, assets, fontFaces } });
+    const result = typeof input === "string" ? htmlToIr(input, options) : composeToIr(input, options);
+    parentPort!.postMessage({ id, ok: true, result });
   } catch (err) {
     const e = err as Error & { warnings?: string[] };
     parentPort!.postMessage({ id, ok: false, error: { name: e.name, message: e.message, stack: e.stack, warnings: e.warnings } });

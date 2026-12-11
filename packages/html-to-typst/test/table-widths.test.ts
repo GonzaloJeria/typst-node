@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import type { Block, TableCell } from "../src/ir.js";
+import { widestCandidates } from "../src/table-widths.js";
+import { htmlToTypst } from "../src/index.js";
+
+const text = (value: string): TableCell => ({ children: [{ kind: "paragraph", children: [{ kind: "text", value }] }] });
+const bold = (value: string): TableCell => ({ children: [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", value }] }] }] });
+
+describe("widestCandidates", () => {
+  it("keeps every cell of a short column", () => {
+    const cells = Array.from({ length: 20 }, (_, i) => text(String(i)));
+    expect(widestCandidates(cells)).toHaveLength(20);
+  });
+
+  it("keeps the widest text and drops cells that cannot win", () => {
+    const cells = [...Array.from({ length: 200 }, () => text("ab")), text("a much longer description")];
+    const kept = widestCandidates(cells);
+    expect(kept).toContain(cells[200]);
+    expect(kept.length).toBeLessThanOrEqual(17);
+  });
+
+  it("ranks by letter width, not only length", () => {
+    const narrow = Array.from({ length: 100 }, () => text("iiiiiiiiii"));
+    const wide = text("MMMMMMMM");
+    expect(widestCandidates([...narrow, wide])).toContain(wide);
+  });
+
+  it("ranks each structure on its own", () => {
+    const plain = Array.from({ length: 100 }, () => text("a long plain value here"));
+    const strong = bold("x");
+    const image: TableCell = { children: [{ kind: "image", src: "logo.png" } as Block] };
+    const kept = widestCandidates([...plain, strong, image]);
+    expect(kept).toContain(strong);
+    expect(kept).toContain(image);
+  });
+
+  it("uses the widest line of a multi-line cell", () => {
+    const lines = (a: string, b: string): TableCell => ({ children: [{ kind: "paragraph", children: [{ kind: "text", value: a }, { kind: "linebreak" }, { kind: "text", value: b }] }] });
+    const cells = [...Array.from({ length: 50 }, (_, i) => lines("a".repeat(i % 25), "b".repeat(i % 25))), lines("a", "b".repeat(30)), lines("a".repeat(10), "a".repeat(10))];
+    const kept = widestCandidates(cells);
+    expect(kept).toContain(cells[50]);
+    expect(kept).not.toContain(cells[0]);
+  });
+
+  it("tells proportional digits apart and measures one cell per width", () => {
+    const cells = [...Array.from({ length: 300 }, (_, i) => text(String(1000 + i))), text("4444")];
+    const kept = widestCandidates(cells);
+    expect(kept).toContain(cells[300]);
+    expect(kept.length).toBeLessThan(60);
+  });
+
+  it("keeps the input order", () => {
+    const cells = Array.from({ length: 100 }, (_, i) => text("x".repeat(i % 7)));
+    const kept = widestCandidates(cells);
+    expect(kept.map((c) => cells.indexOf(c))).toEqual([...kept.map((c) => cells.indexOf(c))].sort((a, b) => a - b));
+  });
+
+  it("measures far fewer cells in a long table", () => {
+    const rows = Array.from({ length: 500 }, (_, i) => `<tr><td>${1000 + i}</td><td>Item ${i}</td></tr>`).join("");
+    const { source } = htmlToTypst(`<table style="width:100%">${rows}</table>`);
+    const measured = /let m0 = \(([^)]*)\)/.exec(source)![1]!.split(",").length;
+    expect(measured).toBeLessThan(100);
+  });
+});

@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { composeToTypst, htmlToTypst, TranspileError, type ComposeInput, type TranspileOptions, type TranspileResult } from "@typdf/html-to-typst";
+import { composeToIr, htmlToIr, TranspileError, type ComposeInput, type IrResult, type TranspileOptions } from "@typdf/html-to-typst";
 
 /** What the renderer needs from a conversion (the Typst source is emitted later, once images are mapped). */
-export type Transpiled = Omit<TranspileResult, "source">;
+export type Transpiled = IrResult;
 
 interface Pending {
   id: number;
@@ -64,8 +64,7 @@ export class TranspilePool {
   run(input: string | ComposeInput, options: TranspileOptions): Promise<Transpiled> {
     const opts = transpileOptions(options);
     if (!this.enabled || this.#disposed) {
-      const { source: _source, ...rest } = typeof input === "string" ? htmlToTypst(input, opts) : composeToTypst(input, opts);
-      return Promise.resolve(rest);
+      return Promise.resolve(typeof input === "string" ? htmlToIr(input, opts) : composeToIr(input, opts));
     }
     return new Promise((resolve, reject) => {
       this.#queue.push({ id: this.#nextId++, input, options: opts, resolve, reject });

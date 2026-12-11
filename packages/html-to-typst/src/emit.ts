@@ -1,5 +1,6 @@
 import type { BackgroundImage, Block, BoxStyle, FirstPage, Length, LineHeight, PageRun, PageSetup, Sides, Stroke, Document, Inline, MarginBand, MarginBox, Shadow, Size, TableCell, TableRow, TextStyle, TransformOp } from "./ir.js";
 import { align, call, color, length, num, paint, radius, sides, size, str, stroke } from "./literals.js";
+import { widestCandidates } from "./table-widths.js";
 
 /**
  * IR → Typst source. The body is emitted entirely in code mode: every node is
@@ -582,9 +583,9 @@ function spansCut(body: TableRow[], cut: number): boolean {
   return body.slice(0, cut).some((row, r) => row.cells.some((c) => r + (c.rowspan ?? 1) > cut));
 }
 
-function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableCell, string>; columns: string[][] } {
+function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableCell, string>; columns: TableCell[][] } {
   const names = new Map<TableCell, string>();
-  const columns: string[][] = node.columns.map(() => []);
+  const columns: TableCell[][] = node.columns.map(() => []);
   let k = 0;
   for (const section of [node.header ?? [], node.body, node.footer ?? []]) {
     // Rows still covered by a rowspan from above, per column.
@@ -596,7 +597,7 @@ function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableC
         const name = `c${k++}`;
         names.set(c, name);
         const span = c.colspan ?? 1;
-        if (span === 1 && node.columns[col] === "auto") columns[col]?.push(name);
+        if (span === 1 && node.columns[col] === "auto") columns[col]?.push(c);
         for (let j = 0; j < span; j++) taken[col + j] = c.rowspan ?? 1;
         col += span;
       }
@@ -612,7 +613,7 @@ function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableC
  * proportional to it. When the content does not fit, Typst's own `auto`
  * sizing takes over (it wraps the widest columns first, as browsers do).
  */
-function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names: Map<TableCell, string>; columns: string[][] }, table: string, fill = true): string {
+function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names: Map<TableCell, string>; columns: TableCell[][] }, table: string, fill = true): string {
   const all = [...(node.header ?? []), ...node.body, ...(node.footer ?? [])].flatMap((r) => r.cells);
   const inset = node.inset ?? { value: 0, unit: "pt" as const };
   const pad = "unit" in inset ? `2 * ${length(inset)}` : [inset.left, inset.right].map((l) => (l ? length(l) : "0pt")).join(" + ");
@@ -621,7 +622,7 @@ function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names
   const lines = [
     ...all.map((c) => `let ${cells.names.get(c)} = ${blocks(c.children)}`),
     ...autos.map((i) => {
-      const list = cells.columns[i]!;
+      const list = widestCandidates(cells.columns[i]!).map((c) => cells.names.get(c)!);
       return `let m${i} = (${list.join(", ")}${list.length === 1 ? "," : ""}).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + ${pad}`;
     }),
     `let need = ${autos.map((i) => `m${i}`).join(" + ")}`,
