@@ -8,10 +8,12 @@
 //! per line on stdout (the response to it). Requests are handled in order;
 //! parallelism comes from running several sidecar processes.
 
+use std::alloc::{GlobalAlloc, Layout};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Instant;
 
 use base64::Engine;
@@ -27,8 +29,103 @@ use typst::{Library, LibraryExt, World, WorldExt};
 use typst_kit::fonts::{self as kit_fonts, FontStore};
 
 #[cfg(target_env = "musl")]
+type Inner = tikv_jemallocator::Jemalloc;
+#[cfg(target_env = "musl")]
+const INNER: Inner = tikv_jemallocator::Jemalloc;
+#[cfg(not(target_env = "musl"))]
+type Inner = std::alloc::System;
+#[cfg(not(target_env = "musl"))]
+const INNER: Inner = std::alloc::System;
+
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: Capped = Capped;
+
+/// Heap bytes in use, and the cap set with `--max-memory-mb` (0: none).
+/// Counting is off without a cap, so the default costs nothing; it starts
+/// in `main`, and blocks allocated earlier make `USED` slightly negative
+/// when freed, which only loosens the cap by that much.
+static COUNTING: AtomicBool = AtomicBool::new(false);
+static USED: AtomicIsize = AtomicIsize::new(0);
+static LIMIT: AtomicIsize = AtomicIsize::new(0);
+
+/// Counts live heap bytes and refuses allocations past the cap. A refused
+/// allocation aborts the process ("memory allocation of N bytes failed"):
+/// the Node side reports a memory error for that document and starts a
+/// fresh process, while the other processes keep working. This bounds a
+/// hostile document without cgroups, on every platform.
+struct Capped;
+
+unsafe impl GlobalAlloc for Capped {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !COUNTING.load(Ordering::Relaxed) {
+            return INNER.alloc(layout);
+        }
+        if !reserve(layout.size()) {
+            return std::ptr::null_mut();
+        }
+        let ptr = INNER.alloc(layout);
+        if ptr.is_null() {
+            release(layout.size());
+        }
+        ptr
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !COUNTING.load(Ordering::Relaxed) {
+            return INNER.alloc_zeroed(layout);
+        }
+        if !reserve(layout.size()) {
+            return std::ptr::null_mut();
+        }
+        let ptr = INNER.alloc_zeroed(layout);
+        if ptr.is_null() {
+            release(layout.size());
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        INNER.dealloc(ptr, layout);
+        if COUNTING.load(Ordering::Relaxed) {
+            release(layout.size());
+        }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if !COUNTING.load(Ordering::Relaxed) {
+            return INNER.realloc(ptr, layout, new_size);
+        }
+        let old = layout.size();
+        if new_size > old && !reserve(new_size - old) {
+            return std::ptr::null_mut();
+        }
+        let out = INNER.realloc(ptr, layout, new_size);
+        if out.is_null() {
+            if new_size > old {
+                release(new_size - old);
+            }
+        } else if new_size < old {
+            release(old - new_size);
+        }
+        out
+    }
+}
+
+fn release(size: usize) {
+    USED.fetch_sub(size as isize, Ordering::Relaxed);
+}
+
+/// Accounts for `size` more bytes, unless that crosses the cap.
+fn reserve(size: usize) -> bool {
+    let size = size as isize;
+    let used = USED.fetch_add(size, Ordering::Relaxed) + size;
+    let limit = LIMIT.load(Ordering::Relaxed);
+    if limit != 0 && used > limit {
+        USED.fetch_sub(size, Ordering::Relaxed);
+        return false;
+    }
+    true
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -337,12 +434,21 @@ fn main() {
     let mut font_paths = Vec::new();
     let mut system = true;
     let mut embedded = true;
+    let mut max_memory = 0;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--font-path" => font_paths.extend(args.next().map(PathBuf::from)),
             "--ignore-system-fonts" => system = false,
             "--ignore-embedded-fonts" => embedded = false,
+            "--max-memory-mb" => {
+                let mb: usize = args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+                    eprintln!("--max-memory-mb needs a number");
+                    std::process::exit(2);
+                });
+                max_memory = (mb * 1024 * 1024) as isize;
+                COUNTING.store(true, Ordering::Relaxed);
+            }
             "--version" => {
                 println!("typst-sidecar {} (typst 0.15.1)", env!("CARGO_PKG_VERSION"));
                 return;
@@ -355,6 +461,8 @@ fn main() {
     }
 
     let base = BaseFonts::load(&font_paths, system, embedded);
+    // Set after startup: the cap is for documents, and the fonts loaded above count towards it.
+    LIMIT.store(max_memory, Ordering::Relaxed);
     let base_book = LazyHash::new(FontBook::from_infos(base.infos.iter().cloned()));
     let fonts = base.infos.len();
     let mut sidecar = Sidecar { base, base_book, font_cache: HashMap::new() };

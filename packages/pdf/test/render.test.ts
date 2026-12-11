@@ -165,4 +165,27 @@ describe.skipIf(!hasTypst || !hasWorker)("transpile workers", () => {
       await threaded.dispose();
     }
   });
+
+  it("enforces limits, timeouts and aborts in the worker without blocking the event loop", async () => {
+    const built = (await import(new URL("../dist/index.js", import.meta.url).href)) as typeof import("../src/index.js");
+    const r = new built.PdfRenderer({ cli: {}, transpileWorkers: 1, transpileMemoryMb: 256 });
+    const classes = `<div class="${Array.from({ length: 20000 }, (_, i) => `p-[${i}px] w-[${i}px]`).join(" ")}">x</div>`;
+    let lag = 0;
+    let last = performance.now();
+    const tick = setInterval(() => ((lag = Math.max(lag, performance.now() - last - 10)), (last = performance.now())), 10);
+    try {
+      await expect(r.render(classes, { tailwind: true, transpileTimeoutMs: 500 })).rejects.toBeInstanceOf(built.TranspileTimeoutError);
+      expect(lag).toBeLessThan(200);
+      await expect(r.render(classes, { tailwind: true, limits: { maxClasses: 1000 } })).rejects.toMatchObject({ name: "InputLimitError", limit: "maxClasses" });
+      await expect(r.render("<p>x</p>".repeat(50), { limits: { maxElements: 20 } })).rejects.toBeInstanceOf(built.InputLimitError);
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 100);
+      await expect(r.render(classes, { tailwind: true, signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
+      // The pool recovers: the next document converts normally.
+      expect((await r.render('<p class="text-sm">ok</p>', { tailwind: true })).pdf.length).toBeGreaterThan(0);
+    } finally {
+      clearInterval(tick);
+      await r.dispose();
+    }
+  }, 30_000);
 });

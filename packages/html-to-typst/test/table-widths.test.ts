@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block, TableCell } from "../src/ir.js";
 import { widestCandidates } from "../src/table-widths.js";
-import { htmlToTypst } from "../src/index.js";
+import { htmlToTypst, InputLimitError } from "../src/index.js";
 
 const text = (value: string): TableCell => ({ children: [{ kind: "paragraph", children: [{ kind: "text", value }] }] });
 const bold = (value: string): TableCell => ({ children: [{ kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", value }] }] }] });
@@ -81,5 +81,33 @@ describe("table line height", () => {
   it("leaves tables with lists alone", () => {
     const { source } = htmlToTypst(`<style>td{line-height:1.25}</style><table>${rows("<ul><li>$</li></ul>")}</table>`);
     expect(source).not.toContain("css-line-height(1.25, table(");
+  });
+});
+
+describe("input limits", () => {
+  it("rejects deep nesting before parsing, quickly", () => {
+    const t = performance.now();
+    expect(() => htmlToTypst("<div>".repeat(50000) + "x")).toThrow(InputLimitError);
+    expect(performance.now() - t).toBeLessThan(500);
+    expect(() => htmlToTypst("<span>".repeat(300) + "x")).toThrow(/maxDepth \(256\)/);
+    expect(() => htmlToTypst("<span>".repeat(300) + "x", { limits: { maxDepth: 400 } })).not.toThrow();
+  });
+
+  it("does not count elements whose end tag HTML implies, nor raw text", () => {
+    expect(() => htmlToTypst("<p>a".repeat(3000))).not.toThrow();
+    expect(() => htmlToTypst("<ul>" + "<li>a".repeat(3000) + "</ul>")).not.toThrow();
+    expect(() => htmlToTypst("<script>" + "<div>".repeat(5000) + "</script><p>x</p>")).not.toThrow();
+  });
+
+  it("enforces size and element limits", () => {
+    expect(() => htmlToTypst("<p>x</p>".repeat(100), { limits: { maxElements: 50 } })).toThrow(expect.objectContaining({ limit: "maxElements" }));
+    expect(() => htmlToTypst("ñ".repeat(1000), { limits: { maxHtmlBytes: 1500 } })).toThrow(expect.objectContaining({ limit: "maxHtmlBytes", actual: 2000 }));
+    expect(() => htmlToTypst("<style>" + "p{color:red}".repeat(100) + "</style>", { limits: { maxCssBytes: 500 } })).toThrow(expect.objectContaining({ limit: "maxCssBytes" }));
+  });
+
+  it("clamps absurd lengths", () => {
+    const { source } = htmlToTypst('<div style="height:1e9px;width:calc(1e9px + 2em)">x</div>');
+    expect(source).not.toMatch(/\d{7,}/);
+    expect(source).toContain("100000pt");
   });
 });

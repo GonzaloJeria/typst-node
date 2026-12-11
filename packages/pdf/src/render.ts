@@ -15,7 +15,6 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { resolveFonts } from "./fonts.js";
 import { resolveAssets, type AssetOptions } from "./assets.js";
-import { tailwindCss } from "./tailwind.js";
 import { TranspilePool } from "./transpile-pool.js";
 
 /**
@@ -36,7 +35,14 @@ export interface RenderOptions extends TranspileOptions {
   tailwind?: boolean;
   /** Extra fonts for this render. */
   fonts?: readonly FontSource[];
+  /** Typst compilation timeout. Default: the backend's (30 s). */
   timeoutMs?: number;
+  /**
+   * Timeout of the HTML conversion (Tailwind included). Enforced only with
+   * `transpileWorkers`: an inline conversion cannot be interrupted.
+   * Default: `timeoutMs`, else 30 s.
+   */
+  transpileTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -106,6 +112,12 @@ export interface PdfRendererOptions {
    * on demand and stop after 30 s idle. Default: 0 (convert on the main thread).
    */
   transpileWorkers?: number;
+  /**
+   * V8 heap limit of each transpile worker, in MB: a document that needs more
+   * fails with `TranspileMemoryError` instead of exhausting the process.
+   * Default: Node's.
+   */
+  transpileMemoryMb?: number;
 }
 
 /** Long-lived renderer: owns (or borrows) a backend and applies default options. */
@@ -119,7 +131,7 @@ export class PdfRenderer {
     this.backend = options.backend ?? defaultBackend(options);
     this.#owned = options.backend === undefined;
     this.#defaults = options.defaults ?? {};
-    this.#pool = new TranspilePool(Math.max(0, Math.floor(options.transpileWorkers ?? 0)));
+    this.#pool = new TranspilePool({ size: options.transpileWorkers ?? 0, memoryMb: options.transpileMemoryMb });
   }
 
   async render(html: RenderInput, options: RenderOptions = {}): Promise<PdfResult> {
@@ -201,8 +213,14 @@ function timings(prepared: Prepared, compileStart: number, start: number): Rende
 async function prepare(rawInput: RenderInput, rawOpts: RenderOptions, pool: TranspilePool): Promise<Prepared> {
   const t0 = performance.now();
   let assetsMs = 0;
-  const { input, opts, warnings: tailwindWarnings } = rawOpts.tailwind ? await withTailwind(rawInput, rawOpts) : { input: rawInput, opts: rawOpts, warnings: [] };
-  const transpile = (o: RenderOptions) => pool.run(input, o);
+  const input = rawInput;
+  const opts = rawOpts;
+  const run = {
+    tailwind: opts.tailwind ? { baseDir: opts.assets?.baseDir } : undefined,
+    timeoutMs: opts.transpileTimeoutMs ?? opts.timeoutMs ?? 30_000,
+    signal: opts.signal,
+  };
+  const transpile = (o: RenderOptions) => pool.run(input, o, run);
   let transpiled = await transpile(opts);
   let t = performance.now();
   const fonts = await resolveFonts(transpiled.fontFaces, opts.assets, opts.signal);
@@ -224,43 +242,8 @@ async function prepare(rawInput: RenderInput, rawOpts: RenderOptions, pool: Tran
     source,
     files: assets.files,
     fonts: fonts.fonts,
-    warnings: [...tailwindWarnings, ...transpiled.warnings, ...fonts.warnings, ...assets.warnings],
+    warnings: [...transpiled.warnings, ...fonts.warnings, ...assets.warnings],
   };
-}
-
-/** Moves `<style>` blocks out of the HTML, so their CSS can go through Tailwind. */
-function takeStyles(html: string): { html: string; css: string[] } {
-  const css: string[] = [];
-  const rest = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, body: string) => (css.push(body), ""));
-  return { html: rest, css };
-}
-
-/** Compiles Tailwind into the CSS of the document, or of each section. */
-async function withTailwind(input: RenderInput, opts: RenderOptions): Promise<{ input: RenderInput; opts: RenderOptions; warnings: string[] }> {
-  const baseDir = opts.assets?.baseDir;
-  if (typeof input === "string") {
-    const { html, css } = takeStyles(input);
-    const tw = await tailwindCss(html, [...css, opts.css ?? ""].join("\n"), baseDir ? { baseDir } : {});
-    return { input: html, opts: { ...opts, css: tw.css }, warnings: tw.warnings };
-  }
-  const warnings: string[] = [];
-  const sections = await Promise.all(
-    input.sections.map(async (section, i) => {
-      const page = { ...input.layout?.page, ...section.page };
-      const { html, css } = takeStyles(section.html);
-      // Header and footer HTML is placed on the section's pages: their classes count too.
-      const decoration = [page.header, page.footer].filter((v): v is string => typeof v === "string").join("\n");
-      const size = page.size ? `@page { size: ${page.size} }` : "";
-      const source = [size, input.layout?.css ?? "", section.css ?? "", ...css, opts.css ?? ""].join("\n");
-      const tw = await tailwindCss(`${html}\n${decoration}`, source, baseDir ? { baseDir } : {});
-      const label = input.sections.length > 1 ? `[section ${i + 1}] ` : "";
-      warnings.push(...tw.warnings.map((w) => label + w));
-      return { ...section, html, css: tw.css };
-    }),
-  );
-  const { css: _layoutCss, ...layout } = input.layout ?? {};
-  const { css: _css, ...rest } = opts;
-  return { input: { ...input, layout, sections }, opts: rest, warnings };
 }
 
 function compileExtras(opts: RenderOptions, documentFonts: Uint8Array[] = []) {

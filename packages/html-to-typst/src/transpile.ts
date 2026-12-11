@@ -1,4 +1,5 @@
 import { parse } from "parse5";
+import { checkBytes, checkNesting, checkTree, DEFAULT_MAX_DEPTH, type InputLimits } from "./limits.js";
 import { Cascade } from "./css/cascade.js";
 import { parseStylesheet, type Declaration, type Stylesheet } from "./css/parse.js";
 import { expandBox, parseColor, parseFontSize, parseGradient, parseLength, splitValue, toPt, type LengthContext } from "./css/values.js";
@@ -17,6 +18,8 @@ export interface TranspileOptions extends ConvertOptions {
   rootFontSize?: number;
   /** Throw a `TranspileError` instead of returning warnings. Default: false. */
   strict?: boolean;
+  /** Bounds on the input; exceeding one throws `InputLimitError`. */
+  limits?: InputLimits;
 }
 
 /** Thrown in strict mode when the input uses HTML/CSS that cannot be rendered faithfully. */
@@ -71,7 +74,15 @@ export function htmlToTypst(html: string, options: TranspileOptions = {}): Trans
  * change the document first (e.g. map images to files) and emit it once.
  */
 export function htmlToIr(html: string, options: TranspileOptions = {}): IrResult {
+  const limits = options.limits ?? {};
+  checkBytes(html, "maxHtmlBytes", limits.maxHtmlBytes);
+  checkNesting(html, limits.maxDepth ?? DEFAULT_MAX_DEPTH);
   const doc = parse(html);
+  checkTree(doc, limits);
+  if (limits.maxCssBytes !== undefined) {
+    const own = findAll(doc, "style").flatMap((s) => s.childNodes.filter(isText).map((t) => t.value)).join("");
+    checkBytes(own + (options.css ?? ""), "maxCssBytes", limits.maxCssBytes);
+  }
   // Minimal user-agent defaults for presentational tags not mapped to IR nodes.
   // User-agent rules go in the first (weakest) cascade layer, below every author rule.
   const sheet = parseStylesheet(`@layer user-agent { ${UA_CSS} }`);

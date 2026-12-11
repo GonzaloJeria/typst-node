@@ -42,8 +42,29 @@ export function parseLength(value: string, ctx: LengthContext): Length | undefin
   const key = `${value}\0${ctx.fontSize}\0${ctx.rootFontSize}\0${ctx.viewport ? `${ctx.viewport.width}x${ctx.viewport.height}` : ""}`;
   return lengths(key, () => {
     const l = parseLengthUncached(value, ctx);
-    return l && Object.freeze(l);
+    return l && Object.freeze(clampLength(l));
   });
+}
+
+/** 100 000 pt is about 35 m: past any page, yet cheap for Typst (a block that tall is ~140 pages). */
+export const MAX_LENGTH_PT = 100_000;
+const MAX_RELATIVE = 10_000;
+
+/**
+ * Bounds absurd lengths (`height: 1e9px` would have Typst lay out ~900 000
+ * pages until the timeout). No real document comes near the bounds.
+ */
+function clampLength(l: Length): Length {
+  const max = l.unit === "pt" || l.unit === "mm" || l.unit === "cm" || l.unit === "in" ? toPtMax(l.unit) : MAX_RELATIVE;
+  const clamp = (n: number) => Math.max(-max, Math.min(max, n));
+  const value = clamp(l.value);
+  const offset = l.offset === undefined ? undefined : Math.max(-MAX_LENGTH_PT, Math.min(MAX_LENGTH_PT, l.offset));
+  if (value === l.value && offset === l.offset) return l;
+  return offset === undefined ? { ...l, value } : { ...l, value, offset };
+}
+
+function toPtMax(unit: "pt" | "mm" | "cm" | "in"): number {
+  return unit === "pt" ? MAX_LENGTH_PT : unit === "mm" ? MAX_LENGTH_PT / 2.8346 : unit === "cm" ? MAX_LENGTH_PT / 28.346 : MAX_LENGTH_PT / 72;
 }
 
 function parseLengthUncached(value: string, ctx: LengthContext): Length | undefined {

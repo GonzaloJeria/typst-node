@@ -28,6 +28,14 @@ export class TypstTimeoutError extends TypstError {
   }
 }
 
+/** The document needed more memory than the sidecar's `maxMemoryMb`; its process was replaced. */
+export class TypstMemoryError extends TypstError {
+  override name = "TypstMemoryError";
+  constructor(readonly maxMemoryMb: number | undefined) {
+    super(`Typst compilation exceeded the memory limit${maxMemoryMb ? ` (${maxMemoryMb} MB)` : ""} and was stopped`);
+  }
+}
+
 export class TypstAbortError extends TypstError {
   override name = "TypstAbortError";
   constructor() {

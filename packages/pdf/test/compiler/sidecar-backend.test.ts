@@ -9,6 +9,7 @@ import {
   TypstBinaryError,
   TypstCompileError,
   TypstDisposedError,
+  TypstMemoryError,
   TypstQueueFullError,
   TypstTimeoutError,
 } from "../../src/compiler/index.js";
@@ -26,6 +27,20 @@ const SLOW = "#for i in range(1000000) [#i ]";
 const header = (b: Uint8Array) => Buffer.from(b.subarray(0, 5)).toString("latin1");
 
 describe.skipIf(!hasSidecar)("SidecarBackend", () => {
+  it("stops a document past maxMemoryMb and keeps serving", async () => {
+    const capped = new SidecarBackend({ binaryPath: binary, processes: 2, maxMemoryMb: 150 });
+    try {
+      // ~40 M integers: far more than 150 MB.
+      const hungry = capped.compile({ source: "#let a = range(40000000)\n#a.len()" });
+      const light = capped.compile({ source: "= Light" });
+      await expect(hungry).rejects.toBeInstanceOf(TypstMemoryError);
+      expect((await light).pdf.length).toBeGreaterThan(0);
+      expect((await capped.compile({ source: "= After" })).pdf.length).toBeGreaterThan(0);
+    } finally {
+      await capped.dispose();
+    }
+  });
+
   const backend = new SidecarBackend({ binaryPath: binary, processes: 2, creationTimestamp: 0 });
   afterAll(() => backend.dispose());
 

@@ -5,3 +5,4 @@ export { htmlToIr, htmlToTypst, TranspileError, type FontFace, type IrResult, ty
 export type { ConvertOptions } from "./convert.js";
 export { documentText, mapImages } from "./walk.js";
 export { composeToIr, composeToTypst, type ComposeInput, type Layout, type PageOptions, type Section } from "./compose.js";
+export { checkBytes, DEFAULT_MAX_DEPTH, InputLimitError, type InputLimits } from "./limits.js";

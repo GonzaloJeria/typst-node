@@ -99,6 +99,49 @@ with it:
 - **Event loop:** `transpileWorkers: 1` converts large documents in a worker
   thread (~75 MB while alive, stopped when idle). Off by default.
 
+### Untrusted HTML
+
+When strangers send the HTML (a public API), bound every resource. Each
+limit fails one document with a typed error, and the renderer keeps serving
+the others:
+
+```ts
+const renderer = new PdfRenderer({
+  // Tailwind and conversion off the main thread, where they can be stopped.
+  transpileWorkers: 2,
+  transpileMemoryMb: 256, // TranspileMemoryError
+  sidecar: {
+    processes: 2,
+    maxMemoryMb: 600, // TypstMemoryError; the process is replaced
+    maxQueue: 20, // TypstQueueFullError: answer 429/503
+  },
+  defaults: {
+    timeoutMs: 10_000, // TypstTimeoutError
+    transpileTimeoutMs: 5_000, // TranspileTimeoutError
+    limits: {
+      maxHtmlBytes: 512 * 1024, // InputLimitError
+      maxCssBytes: 128 * 1024,
+      maxElements: 20_000,
+      maxClasses: 3_000,
+      maxDepth: 256, // the default
+    },
+    // Remote images off (the default); never pass baseDir or allowPrivateNetwork.
+    assets: { allowRemote: false },
+  },
+});
+```
+
+- **Nesting** past `maxDepth` is refused before parsing (the HTML parser is
+  quadratic in depth); 256 is the default even without `limits`.
+- **Absurd lengths** (`height: 1e9px`) are clamped to 100 000 pt (~35 m),
+  so they cannot make Typst lay out a million pages.
+- **Memory:** a 3000-row table needs ~480 MB in Typst; size `maxMemoryMb`,
+  `maxElements` and the machine together (processes × `maxMemoryMb` plus
+  ~300 MB for Node must fit in RAM).
+- Timeouts and memory caps of the conversion need `transpileWorkers`: an
+  inline conversion cannot be interrupted. The memory cap of Typst needs
+  the sidecar backend (the CLI backend has none).
+
 ## What is supported
 
 Cascade, specificity, inheritance and CSS variables; colors, gradients,
