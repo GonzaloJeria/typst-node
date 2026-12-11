@@ -346,7 +346,7 @@ export class Converter {
     }
     // `w-full max-w-2xl`: a percentage width capped by an absolute maximum.
     const max = fullTable || track ? undefined : p.get("max-width");
-    if (max && max !== "none" && max !== width && (!box.width || box.width.unit === "%")) {
+    if (max && max !== "none" && max !== width && (!box.width || (box.width !== "auto" && box.width.unit === "%"))) {
       const m = parseLength(max, ctx);
       if (m && m.unit !== "%" && m.unit !== "fr") box.maxWidth = m;
     }
