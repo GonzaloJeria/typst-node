@@ -344,6 +344,12 @@ export class Converter {
       const w = parseLength(width, ctx);
       if (w) box.width = w;
     }
+    // `w-full max-w-2xl`: a percentage width capped by an absolute maximum.
+    const max = fullTable || track ? undefined : p.get("max-width");
+    if (max && max !== "none" && max !== width && (!box.width || box.width.unit === "%")) {
+      const m = parseLength(max, ctx);
+      if (m && m.unit !== "%" && m.unit !== "fr") box.maxWidth = m;
+    }
     const inset = sides((side) => positive(parseLength(p.get(`padding-${side}`) ?? "", ctx)));
     if (inset) box.inset = inset;
     for (const [prop, key] of [["height", "height"], ["min-height", "minHeight"]] as const) {

@@ -64,6 +64,7 @@ exports[`official compiler > matches the invoice snapshot 1`] = `
     link("https://example.com/pay?a=1&b=2", "example.com")
   })))
   pagebreak(weak: true)
+  v(9.96pt, weak: false)
   text(size: 8pt, {
     block(width: 100%, above: 9.96pt, below: 9.96pt, heading(level: 2, text(size: 12pt, weight: "bold", "Términos")))
     block(width: 100%, above: 8pt, below: 8pt, par(justify: true, "Lorem ipsum \\\\ dolor // sit @amet <label>."))

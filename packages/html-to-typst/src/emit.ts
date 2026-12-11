@@ -363,6 +363,10 @@ function emitBlocks(nodes: Block[]): string[] {
         out.push(`v(${length(below)} + ${length(above)})`);
       } else out.push(`v(${length(above)})`);
     }
+    // CSS keeps a block's top margin after a forced page break; Typst drops
+    // spacing at the top of a page unless it is fixed space.
+    const top = prev?.kind === "pagebreak" ? edgeMargin(node, "above") : undefined;
+    if (top && top.value > 0) out.push(`v(${length(top)}, weak: false)`);
     out.push(emitBlock(node));
     prev = node;
   }
@@ -802,7 +806,8 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
     breakable: s.breakable === undefined ? undefined : String(s.breakable),
   };
   const hpad = [s.inset?.left, s.inset?.right].filter((l): l is Length => !!l).map(length);
-  const width = s.width && (s.contentWidth && hpad.length ? [size(s.width), ...hpad].join(" + ") : size(s.width));
+  const base = s.maxWidth ? "w" : s.width && size(s.width);
+  const width = base && (s.contentWidth && hpad.length ? [base, ...hpad].join(" + ") : base);
   // `min-height`: measured, so a box that fits gets a definite height (in which
   // fractional spacing and bottom-anchored children work) and a taller one breaks freely.
   const min = s.minHeight && !s.height ? outer(s.minHeight) : undefined;
@@ -817,7 +822,7 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
   };
   const content = min ? "body(h != auto)" : body;
   // Spacing set inside a `layout` does not reach the surrounding flow: wrapped boxes get it outside.
-  const wrapped = !!(min || s.image || s.shadows?.length);
+  const wrapped = !!(min || s.image || s.shadows?.length || s.maxWidth);
   const inner = wrapped ? { breakable: spacing.breakable } : spacing;
   let b = s.image ? withBackground(s, args, inner, content) : call("block", { ...args, ...inner }, content);
   if (s.shadows?.length) b = shadowed(b, s);
@@ -825,6 +830,10 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
     const probe = call("block", { ...args, height: undefined, fill: undefined }, "body(false)");
     // `free`: whether flex-column spacers may take the box's spare height.
     b = ["layout(size => {", indent(`let body(free) = ${body}`), `  let h = measure(${probe}, width: size.width).height`, `  let h = if h < ${min} { ${min} } else { auto }`, indent(b), "})"].join("\n");
+  }
+  if (s.maxWidth) {
+    const pct = s.width && s.width !== "auto" && s.width.unit === "%" ? s.width.value / 100 : 1;
+    b = ["layout(size => {", `  let w = calc.min(size.width${pct === 1 ? "" : ` * ${num(pct)}`}, ${length(s.maxWidth)})`, indent(b), "})"].join("\n");
   }
   if (s.align) b = `align(${align(s.align)}, ${b})`;
   return wrapped && (spacing.above || spacing.below) ? call("block", { above: spacing.above, below: spacing.below }, b) : b;

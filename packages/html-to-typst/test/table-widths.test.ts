@@ -119,3 +119,14 @@ describe("list item spacing", () => {
     expect(typst.match(/weak: false/g)).toHaveLength(1);
   });
 });
+
+describe("page-break and max-width fidelity", () => {
+  it("keeps the top margin after a forced page break", () => {
+    const { source } = htmlToTypst(`<p>a</p><section style="break-before:page;margin-top:24px">b</section>`);
+    expect(source).toMatch(/pagebreak\(weak: true\)\s*\n\s*v\(18pt, weak: false\)/);
+  });
+  it("caps a full width with max-width", () => {
+    const { source } = htmlToTypst(`<div style="width:100%;max-width:200px;border:1px solid">x</div>`);
+    expect(source).toContain("let w = calc.min(size.width, 150pt)");
+  });
+});

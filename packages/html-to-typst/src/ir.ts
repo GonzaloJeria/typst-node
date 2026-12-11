@@ -78,6 +78,8 @@ export interface BoxStyle {
   minHeight?: Length;
   /** `box-sizing: border-box`: heights already include the padding. */
   borderBox?: boolean;
+  /** CSS `max-width` capping a percentage (or full) width; resolved at layout. */
+  maxWidth?: Length;
   /** `width` is a CSS content-box width: horizontal padding is added. */
   contentWidth?: boolean;
   /** `background-image: url()`, painted over the fill and under the content. */
