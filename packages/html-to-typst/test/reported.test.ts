@@ -125,9 +125,9 @@ describe("headers, frames and cells (reported migrating a marketplace settlement
       '<table><tr><td style="vertical-align:top">a</td><td style="vertical-align:middle; text-align:right">b</td><td valign="bottom">c</td></tr></table>',
     );
     expect(warnings).toEqual([]);
-    expect(source).toContain('table.cell(align: top, par("a"))');
-    expect(source).toContain('table.cell(align: right + horizon, par("b"))');
-    expect(source).toContain('table.cell(align: bottom, par("c"))');
+    expect(source).toContain('table.cell(align: top, "a")');
+    expect(source).toContain('table.cell(align: right + horizon, "b")');
+    expect(source).toContain('table.cell(align: bottom, "c")');
   });
 
   it("skips ::before/::after that no rule gives content", () => {
@@ -146,8 +146,8 @@ describe("headers, frames and cells (reported migrating a marketplace settlement
     expect(source).toContain("let split = if g != none { a != g } else if c != none { t != c } else { false }");
     // Split: 6 - 3 widows - 1 last <tbody> row = 3 rows stay, the rest stick to the block.
     expect(source).toContain("block(breakable: false, sticky: true, [#metadata(none) <keep-0-g>]");
-    expect(source).toContain('[#metadata(none) <keep-0-a>] + par("r2")');
-    expect(source).toContain('[#metadata(none) <keep-0-t>] + par("r3")');
+    expect(source).toContain('[#metadata(none) <keep-0-a>] + "r2"');
+    expect(source).toContain('[#metadata(none) <keep-0-t>] + "r3"');
     // Unbreakable block: its page is where it ends.
     expect(source).toMatch(/par\("firma"\)\)\s*\[#metadata\(none\) <keep-0-c>\]/);
   });

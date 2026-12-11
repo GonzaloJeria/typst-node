@@ -75,7 +75,7 @@ describe("table line height", () => {
   it("gives cells without their own line height the document's again", () => {
     const { source } = htmlToTypst(`<style>body{line-height:1.5} .s{line-height:1.25}</style><table>${rows('<p class="s">a$</p>')}<tr><td>plain</td></tr></table>`);
     expect(source).toContain("css-line-height(1.25, table(");
-    expect(source).toMatch(/css-line-height\(1\.5, par\("plain"\)\)/);
+    expect(source).toMatch(/css-line-height\(1\.5, "plain"\)/);
   });
 
   it("leaves tables with lists alone", () => {

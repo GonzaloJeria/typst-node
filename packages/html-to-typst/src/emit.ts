@@ -682,7 +682,7 @@ function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names
   const autos = node.columns.flatMap((c, i) => (c === "auto" ? [i] : []));
   const fixed = node.columns.flatMap((c) => (c === "auto" ? [] : [typeof c === "object" && c.unit === "%" && !c.offset ? `${num(c.value)}% * size.width` : size(c)]));
   const lines = [
-    ...all.map((c) => `let ${cells.names.get(c)} = ${blocks(c.children)}`),
+    ...all.map((c) => `let ${cells.names.get(c)} = ${cellContent(c.children)}`),
     ...autos.map((i) => {
       const list = widestCandidates(cells.columns[i]!).map((c) => cells.names.get(c)!);
       return `let m${i} = (${list.join(", ")}${list.length === 1 ? "," : ""}).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + ${pad}`;
@@ -709,6 +709,30 @@ function rows(rs: TableRow[], inset?: Length | Sides<Length>, names?: Map<TableC
   });
 }
 
+/**
+ * A cell's content. A cell holding one plain paragraph gets its text without
+ * `par(…)`: Typst lays out a cell's inline content with the same paragraph
+ * settings, and an explicit paragraph element per cell cost a third of the
+ * memory of a long table. Only for a single paragraph: two bare ones in a
+ * row would merge into one.
+ */
+function cellContent(children: Block[]): string {
+  const bare = bareParagraph(children);
+  return bare ?? blocks(children);
+}
+
+function bareParagraph(children: Block[]): string | undefined {
+  if (children.length !== 1) return undefined;
+  const only = children[0]!;
+  if (only.kind === "styled-block") {
+    const inner = bareParagraph(only.children);
+    return inner && call("text", textArgs(only.style), inner);
+  }
+  if (only.kind !== "paragraph" || only.justify !== undefined || only.indent || only.margins) return undefined;
+  const body = inlines(only.children);
+  return withLineHeight(only.lineHeight, only.align ? `align(${align(only.align)}, ${body})` : body);
+}
+
 function cell(c: TableCell, strut?: string, name?: string): string {
   const named = {
     colspan: c.colspan && c.colspan > 1 ? num(c.colspan) : undefined,
@@ -720,7 +744,7 @@ function cell(c: TableCell, strut?: string, name?: string): string {
     stroke: c.stroke && `(${(["top", "right", "bottom", "left"] as const).filter((k) => c.stroke![k]).map((k) => `${k}: ${stroke(c.stroke![k]!)}`).join(", ")})`,
   };
   const label = cellLabels.get(c);
-  const content = label ? `[#metadata(none) <${label}>] + ${name ?? blocks(c.children)}` : (name ?? blocks(c.children));
+  const content = label ? `[#metadata(none) <${label}>] + ${name ?? cellContent(c.children)}` : (name ?? cellContent(c.children));
   const body = strut ? call("grid", { columns: "(0pt, 1fr)" }, strut, content) : content;
   return Object.values(named).some((v) => v !== undefined) ? call("table.cell", named, body) : body;
 }
