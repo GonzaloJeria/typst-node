@@ -34,7 +34,8 @@ export function emitDocument(doc: Document): string {
   // a `set page` would start a new page and leave the first one blank.
   const strut = doc.children[0]?.kind === "page-run" ? [] : ["block(height: 0pt)"];
   keepIds = 0;
-  lines.push(`#${seq([...strut, ...emitBlocks(doc.children)])}`);
+  const base: LineHeight = typeof doc.lineHeight === "number" ? doc.lineHeight : "normal";
+  lines.push(`#${seq([...strut, ...withLh({ base, ambient: base }, () => emitBlocks(doc.children))])}`);
   return lines.join("\n") + "\n";
 }
 
@@ -106,12 +107,13 @@ function backgroundPicture(img: BackgroundImage, width: string, height: string):
 
 function pageRun(run: PageRun): string {
   const body: string[] = [call("pagebreak", { weak: "true" })];
-  if (run.page) body.push(call("set page", pageArgs(run.page)));
+  if (run.page) body.push(call("set page", withLh({ ambient: null }, () => pageArgs(run.page!))));
   if (run.text || run.lang) {
     body.push(call("set text", { ...textArgs(run.text ?? {}), lang: run.lang === undefined ? undefined : str(run.lang) }));
   }
   if (typeof run.lineHeight === "number") body.push(`show: css-line-height.with(${num(run.lineHeight)})`);
-  const content = ["block(height: 0pt)", ...emitBlocks(run.children)];
+  const base = typeof run.lineHeight === "number" ? run.lineHeight : lh.base;
+  const content = ["block(height: 0pt)", ...withLh({ base, ambient: base }, () => emitBlocks(run.children))];
   const fit = run.page && fitMargins(run.page);
   if (fit) body.push(`${fit}\n${content.map((i) => indent(i)).join("\n")}\n}`);
   else body.push(...content);
@@ -152,10 +154,64 @@ const LINE_HEIGHT_FN = `#let css-line-height(l, body) = context {
   body
 }`;
 
+/**
+ * Line heights while emitting: `base` is what a block without its own
+ * `lineHeight` gets (the document's or page run's), `ambient` what the
+ * enclosing content already sets. A table whose cells share a line height
+ * sets it once around the table instead of in every cell: each
+ * `css-line-height` is a context with font measurements, and in a long
+ * table they cost a third of the compilation.
+ */
+const lh: { base: LineHeight; ambient: LineHeight | null } = { base: "normal", ambient: null };
+
 function withLineHeight(l: LineHeight | undefined, body: string): string {
-  if (l === undefined) return body;
+  // Unknown surroundings (page headers and footers): every block sets its own.
+  if (lh.ambient === null) return l === undefined ? body : setLineHeight(l, body);
+  const effective = l ?? lh.base;
+  return effective === lh.ambient ? body : setLineHeight(effective, body);
+}
+
+function setLineHeight(l: LineHeight, body: string): string {
   if (l === "normal") return call("text", { "top-edge": str("ascender"), "bottom-edge": str("descender") }, body);
   return `css-line-height(${num(l)}, ${body})`;
+}
+
+/** Runs `emit` with `base` and `ambient` set, restoring them afterwards. */
+function withLh<T>(next: Partial<typeof lh>, emit: () => T): T {
+  const saved = { ...lh };
+  Object.assign(lh, next);
+  try {
+    return emit();
+  } finally {
+    Object.assign(lh, saved);
+  }
+}
+
+/**
+ * The line height most of a table's text uses, when setting it around the
+ * whole table changes nothing else: no lists or raw blocks, whose text is
+ * not in a paragraph that would set its own.
+ */
+function tableLineHeight(node: Extract<Block, { kind: "table" }>): LineHeight | undefined {
+  const counts = new Map<LineHeight, number>();
+  let safe = true;
+  const visit = (blocks: readonly Block[]): void => {
+    for (const b of blocks) {
+      if (!safe) return;
+      if (b.kind === "list" || b.kind === "raw-block") safe = false;
+      else if (b.kind === "paragraph" || b.kind === "heading") {
+        const l = b.lineHeight ?? lh.base;
+        counts.set(l, (counts.get(l) ?? 0) + 1);
+      } else if (b.kind === "table") [...(b.header ?? []), ...b.body, ...(b.footer ?? [])].forEach((r) => r.cells.forEach((c) => visit(c.children)));
+      else if (b.kind === "grid") b.cells.forEach(visit);
+      else if (b.kind === "flow") b.items.forEach((i) => visit(i.children));
+      else if ("children" in b) visit(b.children as Block[]);
+    }
+  };
+  for (const r of [...(node.header ?? []), ...node.body, ...(node.footer ?? [])]) for (const c of r.cells) visit(c.children);
+  if (!safe) return undefined;
+  const [top] = [...counts].sort((a, b) => b[1] - a[1]);
+  return lh.ambient !== null && top && top[0] !== lh.ambient && top[1] >= 4 ? top[0] : undefined;
 }
 
 /** Joins content values; a code block concatenates its expressions. */
@@ -420,9 +476,15 @@ function emitBlockBody(node: Block): string {
       return blocks(node.children);
     case "table": {
       if (shared?.tables.has(node)) return tableCall(node, shared.names, shared.columns);
-      const names = node.fillAuto ? cellNames(node) : undefined;
-      const table = tableCall(node, names?.names);
-      return names ? autoTableLayout(node, names, table) : table;
+      const hoisted = tableLineHeight(node);
+      const emit = () => {
+        const names = node.fillAuto ? cellNames(node) : undefined;
+        const table = tableCall(node, names?.names);
+        // Cells named in `autoTableLayout` are placed in the table, so they get its line height too.
+        const set = hoisted === undefined ? table : setLineHeight(hoisted, table);
+        return names ? autoTableLayout(node, names, set) : set;
+      };
+      return hoisted === undefined ? emit() : withLh({ ambient: hoisted }, emit);
     }
     case "grid":
       return call(

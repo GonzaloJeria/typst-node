@@ -62,3 +62,24 @@ describe("widestCandidates", () => {
     expect(measured).toBeLessThan(100);
   });
 });
+
+describe("table line height", () => {
+  const rows = (cell: string) => Array.from({ length: 8 }, (_, i) => `<tr><td>${cell.replace("$", String(i))}</td></tr>`).join("");
+
+  it("sets a line height shared by the cells once around the table", () => {
+    const { source } = htmlToTypst(`<style>body{line-height:1.5} td{line-height:1.25}</style><table>${rows("v$")}</table>`);
+    expect(source.match(/css-line-height\(1\.25/g)).toHaveLength(1);
+    expect(source).toContain("css-line-height(1.25, table(");
+  });
+
+  it("gives cells without their own line height the document's again", () => {
+    const { source } = htmlToTypst(`<style>body{line-height:1.5} .s{line-height:1.25}</style><table>${rows('<p class="s">a$</p>')}<tr><td>plain</td></tr></table>`);
+    expect(source).toContain("css-line-height(1.25, table(");
+    expect(source).toMatch(/css-line-height\(1\.5, par\("plain"\)\)/);
+  });
+
+  it("leaves tables with lists alone", () => {
+    const { source } = htmlToTypst(`<style>td{line-height:1.25}</style><table>${rows("<ul><li>$</li></ul>")}</table>`);
+    expect(source).not.toContain("css-line-height(1.25, table(");
+  });
+});
