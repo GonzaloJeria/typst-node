@@ -1,4 +1,5 @@
 import { parse } from "parse5";
+import { checkBytes, checkNesting, checkTree, DEFAULT_MAX_DEPTH, type InputLimits } from "./limits.js";
 import { Cascade } from "./css/cascade.js";
 import { parseStylesheet, type Declaration, type Stylesheet } from "./css/parse.js";
 import { expandBox, parseColor, parseFontSize, parseGradient, parseLength, splitValue, toPt, type LengthContext } from "./css/values.js";
@@ -17,6 +18,8 @@ export interface TranspileOptions extends ConvertOptions {
   rootFontSize?: number;
   /** Throw a `TranspileError` instead of returning warnings. Default: false. */
   strict?: boolean;
+  /** Bounds on the input; exceeding one throws `InputLimitError`. */
+  limits?: InputLimits;
 }
 
 /** Thrown in strict mode when the input uses HTML/CSS that cannot be rendered faithfully. */
@@ -40,6 +43,9 @@ export interface TranspileResult {
   fontFaces: FontFace[];
 }
 
+/** A conversion without the Typst source: the IR, before it is emitted. */
+export type IrResult = Omit<TranspileResult, "source">;
+
 export interface FontFace {
   family: string;
   url: string;
@@ -59,7 +65,24 @@ function usableFontFaces(faces: Stylesheet["fontFaces"], warnings: Set<string>):
 }
 
 export function htmlToTypst(html: string, options: TranspileOptions = {}): TranspileResult {
+  const result = htmlToIr(html, options);
+  return { source: emitDocument(result.document), ...result };
+}
+
+/**
+ * Converts HTML to the Typst IR without emitting the source, for callers that
+ * change the document first (e.g. map images to files) and emit it once.
+ */
+export function htmlToIr(html: string, options: TranspileOptions = {}): IrResult {
+  const limits = options.limits ?? {};
+  checkBytes(html, "maxHtmlBytes", limits.maxHtmlBytes);
+  checkNesting(html, limits.maxDepth ?? DEFAULT_MAX_DEPTH);
   const doc = parse(html);
+  checkTree(doc, limits);
+  if (limits.maxCssBytes !== undefined) {
+    const own = findAll(doc, "style").flatMap((s) => s.childNodes.filter(isText).map((t) => t.value)).join("");
+    checkBytes(own + (options.css ?? ""), "maxCssBytes", limits.maxCssBytes);
+  }
   // Minimal user-agent defaults for presentational tags not mapped to IR nodes.
   // User-agent rules go in the first (weakest) cascade layer, below every author rule.
   const sheet = parseStylesheet(`@layer user-agent { ${UA_CSS} }`);
@@ -143,7 +166,7 @@ export function htmlToTypst(html: string, options: TranspileOptions = {}): Trans
   const found = new Set<string>();
   mapImages(document, (src) => (found.add(src), src));
   const assets = [...found];
-  return { source: emitDocument(document), document, warnings, assets, fontFaces };
+  return { document, warnings, assets, fontFaces };
 }
 
 /**

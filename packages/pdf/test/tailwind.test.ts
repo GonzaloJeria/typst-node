@@ -2,6 +2,15 @@ import { afterAll, describe, expect, it } from "vitest";
 import { PdfRenderer, pageWidth, tailwindCss } from "../src/index.js";
 
 describe("tailwindCss (bundled)", () => {
+  it("does not carry classes from earlier documents", async () => {
+    const html = `<p class="text-red-500">x</p>`;
+    const first = await tailwindCss(html);
+    await tailwindCss(`<p class="w-[123px] bg-[#abcdef] grid-cols-7">y</p>`);
+    const again = await tailwindCss(html);
+    expect(again.css).toBe(first.css);
+    expect(again.css).not.toContain("123px");
+  });
+
   it("generates CSS only for the classes used", async () => {
     const { css, warnings } = await tailwindCss(`<p class="p-4 text-blue-600 md:flex">x</p>`);
     expect(warnings).toEqual([]);

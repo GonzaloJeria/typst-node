@@ -20,7 +20,54 @@ const LENGTH = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(px|pt|pc|mm|cm|in|em|r
  * Parses a CSS length into an IR length. Relative units (px, em, rem) become
  * pt; `%` stays relative because only Typst knows the containing block.
  */
+/**
+ * Bounded memo for pure parsers: a long table repeats the same few values
+ * (Tailwind's `calc(var(--spacing) * 2)`, `oklch(…)` colors) thousands of times.
+ */
+function memo<T>(limit = 4096) {
+  const cache = new Map<string, T>();
+  return (key: string, compute: () => T): T => {
+    const hit = cache.get(key);
+    if (hit !== undefined || cache.has(key)) return hit as T;
+    const value = compute();
+    if (cache.size >= limit) cache.clear();
+    cache.set(key, value);
+    return value;
+  };
+}
+
+const lengths = memo<Length | undefined>();
+
 export function parseLength(value: string, ctx: LengthContext): Length | undefined {
+  const key = `${value}\0${ctx.fontSize}\0${ctx.rootFontSize}\0${ctx.viewport ? `${ctx.viewport.width}x${ctx.viewport.height}` : ""}`;
+  return lengths(key, () => {
+    const l = parseLengthUncached(value, ctx);
+    return l && Object.freeze(clampLength(l));
+  });
+}
+
+/** 100 000 pt is about 35 m: past any page, yet cheap for Typst (a block that tall is ~140 pages). */
+export const MAX_LENGTH_PT = 100_000;
+const MAX_RELATIVE = 10_000;
+
+/**
+ * Bounds absurd lengths (`height: 1e9px` would have Typst lay out ~900 000
+ * pages until the timeout). No real document comes near the bounds.
+ */
+function clampLength(l: Length): Length {
+  const max = l.unit === "pt" || l.unit === "mm" || l.unit === "cm" || l.unit === "in" ? toPtMax(l.unit) : MAX_RELATIVE;
+  const clamp = (n: number) => Math.max(-max, Math.min(max, n));
+  const value = clamp(l.value);
+  const offset = l.offset === undefined ? undefined : Math.max(-MAX_LENGTH_PT, Math.min(MAX_LENGTH_PT, l.offset));
+  if (value === l.value && offset === l.offset) return l;
+  return offset === undefined ? { ...l, value } : { ...l, value, offset };
+}
+
+function toPtMax(unit: "pt" | "mm" | "cm" | "in"): number {
+  return unit === "pt" ? MAX_LENGTH_PT : unit === "mm" ? MAX_LENGTH_PT / 2.8346 : unit === "cm" ? MAX_LENGTH_PT / 28.346 : MAX_LENGTH_PT / 72;
+}
+
+function parseLengthUncached(value: string, ctx: LengthContext): Length | undefined {
   const v = value.trim();
   const fn = /^(calc|min|max|clamp)\((.*)\)$/is.exec(v);
   if (fn) return parseCalc(fn[1]!.toLowerCase() === "calc" ? fn[2]! : v, ctx);
@@ -212,7 +259,13 @@ const HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const LEGACY = /^(rgba?|hsla?)\(\s*(.*)\)$/is;
 
 /** Parses a CSS color into `#rrggbb[aa]`, or undefined when unsupported. */
+const colors = memo<Color | undefined>();
+
 export function parseColor(value: string): Color | undefined {
+  return colors(value, () => parseColorUncached(value));
+}
+
+function parseColorUncached(value: string): Color | undefined {
   const c = parseRgba(value);
   if (!c) return undefined;
   const hexed = c.map((n) => Math.round(n * 255).toString(16).padStart(2, "0"));

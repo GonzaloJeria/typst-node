@@ -61,37 +61,42 @@ const PDF_THEME = `@theme {
   --font-mono: monospace;
 }`;
 
-const compilers = new Map<string, Promise<Compiler>>();
-const MAX_COMPILERS = 50;
+/** Stylesheets of the bundled package (`tailwindcss`, `tailwindcss/theme`…), read once. */
+const packageCss = new Map<string, Promise<string>>();
 
+/**
+ * A fresh compiler for each document. Tailwind's `build` is incremental: a
+ * reused compiler keeps every class it has seen and writes CSS for all of
+ * them, so in a long-running service each document would carry the classes
+ * of every earlier one (other tenants' included) and convert slower and
+ * slower. Compiling costs a few ms once the package stylesheets are cached.
+ */
 function compiler(input: string, baseDir: string | undefined): Promise<Compiler> {
-  const key = `${baseDir ?? ""}\0${input}`;
-  let c = compilers.get(key);
-  if (!c) {
-    const { compile, dir } = load();
-    c = compile(input, {
-      base: baseDir ?? dir,
-      async loadStylesheet(id, base) {
-        // `tailwindcss`, `tailwindcss/theme`, `tailwindcss/preflight.css`… come from the bundled package.
-        const pkg = /^tailwindcss(?:\/(theme|preflight|utilities|index)(?:\.css)?)?$/.exec(id);
-        if (pkg) {
-          const file = path.join(dir, `${pkg[1] ?? "index"}.css`);
-          return { path: file, base: dir, content: await readFile(file, "utf8") };
+  const { compile, dir } = load();
+  return compile(input, {
+    base: baseDir ?? dir,
+    async loadStylesheet(id, base) {
+      // `tailwindcss`, `tailwindcss/theme`, `tailwindcss/preflight.css`… come from the bundled package.
+      const pkg = /^tailwindcss(?:\/(theme|preflight|utilities|index)(?:\.css)?)?$/.exec(id);
+      if (pkg) {
+        const file = path.join(dir, `${pkg[1] ?? "index"}.css`);
+        let content = packageCss.get(file);
+        if (!content) {
+          content = readFile(file, "utf8");
+          content.catch(() => packageCss.delete(file));
+          packageCss.set(file, content);
         }
-        if (!baseDir || !/^\.{0,2}\//.test(id)) throw new Error(`Cannot @import "${id}": only "tailwindcss" and files relative to the template are supported`);
-        const file = path.resolve(base, id);
-        if (!file.startsWith(path.resolve(baseDir) + path.sep)) throw new Error(`Cannot @import "${id}": outside the template directory`);
-        return { path: file, base: path.dirname(file), content: await readFile(file, "utf8") };
-      },
-      async loadModule(id) {
-        throw new Error(`Tailwind plugins and JS config are not supported (@plugin/@config "${id}"): use @theme, @utility and @custom-variant in CSS`);
-      },
-    });
-    c.catch(() => compilers.delete(key));
-    if (compilers.size >= MAX_COMPILERS) compilers.delete(compilers.keys().next().value!);
-    compilers.set(key, c);
-  }
-  return c;
+        return { path: file, base: dir, content: await content };
+      }
+      if (!baseDir || !/^\.{0,2}\//.test(id)) throw new Error(`Cannot @import "${id}": only "tailwindcss" and files relative to the template are supported`);
+      const file = path.resolve(base, id);
+      if (!file.startsWith(path.resolve(baseDir) + path.sep)) throw new Error(`Cannot @import "${id}": outside the template directory`);
+      return { path: file, base: path.dirname(file), content: await readFile(file, "utf8") };
+    },
+    async loadModule(id) {
+      throw new Error(`Tailwind plugins and JS config are not supported (@plugin/@config "${id}"): use @theme, @utility and @custom-variant in CSS`);
+    },
+  });
 }
 
 /** Class names used in the HTML: the candidates Tailwind generates CSS for. */

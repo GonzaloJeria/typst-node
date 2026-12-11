@@ -1,6 +1,6 @@
 import { emitDocument } from "./emit.js";
 import type { Block, Document } from "./ir.js";
-import { htmlToTypst, TranspileError, type FontFace, type TranspileOptions, type TranspileResult } from "./transpile.js";
+import { htmlToIr, TranspileError, type FontFace, type IrResult, type TranspileOptions, type TranspileResult } from "./transpile.js";
 
 /** Page settings for a layout or a section, written as CSS values. */
 export interface PageOptions {
@@ -47,6 +47,12 @@ export interface ComposeInput {
  * counters run across the whole document.
  */
 export function composeToTypst(input: ComposeInput, options: TranspileOptions = {}): TranspileResult {
+  const result = composeToIr(input, options);
+  return { source: emitDocument(result.document), ...result };
+}
+
+/** `composeToTypst` without emitting the source; see `htmlToIr`. */
+export function composeToIr(input: ComposeInput, options: TranspileOptions = {}): IrResult {
   if (input.sections.length === 0) throw new Error("composeToTypst: at least one section is required");
   const { strict, ...rest } = options;
   const children: Block[] = [];
@@ -59,7 +65,7 @@ export function composeToTypst(input: ComposeInput, options: TranspileOptions = 
     const page = { ...input.layout?.page, ...section.page };
     const decoration = decorationHtml(page);
     const css = [pageCss(page), decoration.css, input.layout?.css, section.css, rest.css].filter(Boolean).join("\n");
-    const result = htmlToTypst(injectIntoBody(section.html, decoration.html), { ...rest, css });
+    const result = htmlToIr(injectIntoBody(section.html, decoration.html), { ...rest, css });
     const doc = result.document;
     lang ??= doc.lang;
     children.push({
@@ -78,7 +84,7 @@ export function composeToTypst(input: ComposeInput, options: TranspileOptions = 
 
   if (strict && warnings.length) throw new TranspileError(warnings);
   const document: Document = { children, ...(lang ? { lang } : {}) };
-  return { source: emitDocument(document), document, warnings, assets: [...assets], fontFaces };
+  return { document, warnings, assets: [...assets], fontFaces };
 }
 
 function pageCss(page: PageOptions): string {

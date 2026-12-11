@@ -153,7 +153,7 @@ describe("selectors", () => {
 describe("style sharing between identical elements", () => {
   const rows = (n: number) => Array.from({ length: n }, (_, i) => `<tr><td class="c">${i}</td></tr>`).join("");
   // The color of the text run holding `text` (Typst wraps it in text(fill: …, …par("text")…)).
-  const color = (source: string, text: string) => new RegExp(`text\\(fill: rgb\\("#([0-9a-f]{6})"\\), (?:block\\([^\\n]*?)?par\\("${text}"\\)`).exec(source)?.[1];
+  const color = (source: string, text: string) => new RegExp(`text\\(fill: rgb\\("#([0-9a-f]{6})"\\), (?:block\\([^\\n]*?)?(?:par\\()?"${text}"`).exec(source)?.[1];
 
   it("still tells rows apart by position (odd/even, first/last)", () => {
     const { source } = htmlToTypst(`<style>tr:nth-child(even) td { color: #ff0000 } tr:last-child td { color: #0000ff }</style><table>${rows(4)}</table>`);

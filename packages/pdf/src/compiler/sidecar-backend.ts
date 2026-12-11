@@ -7,6 +7,7 @@ import {
   TypstBinaryError,
   TypstCompileError,
   TypstDisposedError,
+  TypstMemoryError,
   TypstQueueFullError,
   TypstTimeoutError,
 } from "./errors.js";
@@ -43,6 +44,13 @@ export interface SidecarBackendOptions {
   ignoreEmbeddedFonts?: boolean;
   /** Fixed PDF creation date (UNIX seconds) for byte-reproducible output. */
   creationTimestamp?: number;
+  /**
+   * Heap cap of each process, in MB (fonts and caches included; a process
+   * uses ~30 MB at rest). A document that needs more fails with
+   * `TypstMemoryError` and its process is replaced; the others are not
+   * affected. Default: none.
+   */
+  maxMemoryMb?: number;
   /** Restart a process after this many compilations to bound memory. Default: 500. */
   maxCompilationsPerProcess?: number;
   /**
@@ -227,7 +235,8 @@ export class SidecarBackend implements TypstBackend {
     if (this.#opts.ignoreSystemFonts ?? true) args.push("--ignore-system-fonts");
     if (this.#opts.ignoreEmbeddedFonts) args.push("--ignore-embedded-fonts");
     for (const f of this.#opts.fonts ?? []) if (!(f instanceof Uint8Array)) args.push("--font-path", f.dir);
-    const worker = new Worker(this.#binary, args, this.#opts.maxCompilationsPerProcess ?? 500, () => {
+    if (this.#opts.maxMemoryMb) args.push("--max-memory-mb", String(Math.ceil(this.#opts.maxMemoryMb)));
+    const worker = new Worker(this.#binary, args, this.#opts.maxCompilationsPerProcess ?? 500, this.#opts.maxMemoryMb, () => {
       const i = this.#workers.indexOf(worker);
       if (i !== -1) this.#workers.splice(i, 1);
       if (!this.#disposed) this.#pump();
@@ -266,7 +275,7 @@ class Worker {
   #retiring = false;
   #stderr = "";
 
-  constructor(binary: string, args: string[], readonly maxCompilations: number, onExit: () => void) {
+  constructor(binary: string, args: string[], readonly maxCompilations: number, maxMemoryMb: number | undefined, onExit: () => void) {
     this.#child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     this.#child.stdin.on("error", () => {});
     this.#child.stderr.on("data", (c: Buffer) => (this.#stderr = (this.#stderr + c.toString("utf8")).slice(-4000)));
@@ -286,7 +295,9 @@ class Worker {
       this.#exited = true;
       const job = this.#job;
       this.#job = undefined;
-      job?.reject(spawnError ?? new TypstBinaryError(`typst-sidecar exited (${signal ?? code}): ${this.#stderr.trim()}`));
+      // The allocation cap aborts the process with Rust's "memory allocation of N bytes failed".
+      const oom = /memory allocation of \d+ bytes failed/.test(this.#stderr);
+      job?.reject(spawnError ?? (oom ? new TypstMemoryError(maxMemoryMb) : new TypstBinaryError(`typst-sidecar exited (${signal ?? code}): ${this.#stderr.trim()}`)));
       onExit();
     });
   }

@@ -16,6 +16,8 @@ export { classCandidates, pageWidth, tailwindCss, type TailwindOptions, type Tai
 export { AssetError, resolveAssets, sniffImage, type AssetOptions, type ResolvedAssets } from "./assets.js";
 export { fontFamilyName, resolveFonts, type ResolvedFonts } from "./fonts.js";
 export { isPrivateAddress } from "./net.js";
+export { TranspileMemoryError, TranspileTimeoutError } from "./transpile-pool.js";
+export { DEFAULT_MAX_DEPTH, InputLimitError, type InputLimits } from "@typdf/html-to-typst";
 export type { ComposeInput, Layout, PageOptions, Section, TranspileOptions } from "@typdf/html-to-typst";
 
 // Typst compiler: backends, errors and diagnostics.
@@ -43,6 +45,7 @@ export {
   TypstError,
   TypstQueueFullError,
   TypstTimeoutError,
+  TypstMemoryError,
 } from "./compiler/index.js";
 export type { CliBackendOptions, SidecarBackendOptions } from "./compiler/index.js";
 

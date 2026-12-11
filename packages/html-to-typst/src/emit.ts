@@ -1,5 +1,6 @@
 import type { BackgroundImage, Block, BoxStyle, FirstPage, Length, LineHeight, PageRun, PageSetup, Sides, Stroke, Document, Inline, MarginBand, MarginBox, Shadow, Size, TableCell, TableRow, TextStyle, TransformOp } from "./ir.js";
 import { align, call, color, length, num, paint, radius, sides, size, str, stroke } from "./literals.js";
+import { widestCandidates } from "./table-widths.js";
 
 /**
  * IR → Typst source. The body is emitted entirely in code mode: every node is
@@ -33,7 +34,8 @@ export function emitDocument(doc: Document): string {
   // a `set page` would start a new page and leave the first one blank.
   const strut = doc.children[0]?.kind === "page-run" ? [] : ["block(height: 0pt)"];
   keepIds = 0;
-  lines.push(`#${seq([...strut, ...emitBlocks(doc.children)])}`);
+  const base: LineHeight = typeof doc.lineHeight === "number" ? doc.lineHeight : "normal";
+  lines.push(`#${seq([...strut, ...withLh({ base, ambient: base }, () => emitBlocks(doc.children))])}`);
   return lines.join("\n") + "\n";
 }
 
@@ -105,12 +107,13 @@ function backgroundPicture(img: BackgroundImage, width: string, height: string):
 
 function pageRun(run: PageRun): string {
   const body: string[] = [call("pagebreak", { weak: "true" })];
-  if (run.page) body.push(call("set page", pageArgs(run.page)));
+  if (run.page) body.push(call("set page", withLh({ ambient: null }, () => pageArgs(run.page!))));
   if (run.text || run.lang) {
     body.push(call("set text", { ...textArgs(run.text ?? {}), lang: run.lang === undefined ? undefined : str(run.lang) }));
   }
   if (typeof run.lineHeight === "number") body.push(`show: css-line-height.with(${num(run.lineHeight)})`);
-  const content = ["block(height: 0pt)", ...emitBlocks(run.children)];
+  const base = typeof run.lineHeight === "number" ? run.lineHeight : lh.base;
+  const content = ["block(height: 0pt)", ...withLh({ base, ambient: base }, () => emitBlocks(run.children))];
   const fit = run.page && fitMargins(run.page);
   if (fit) body.push(`${fit}\n${content.map((i) => indent(i)).join("\n")}\n}`);
   else body.push(...content);
@@ -151,10 +154,64 @@ const LINE_HEIGHT_FN = `#let css-line-height(l, body) = context {
   body
 }`;
 
+/**
+ * Line heights while emitting: `base` is what a block without its own
+ * `lineHeight` gets (the document's or page run's), `ambient` what the
+ * enclosing content already sets. A table whose cells share a line height
+ * sets it once around the table instead of in every cell: each
+ * `css-line-height` is a context with font measurements, and in a long
+ * table they cost a third of the compilation.
+ */
+const lh: { base: LineHeight; ambient: LineHeight | null } = { base: "normal", ambient: null };
+
 function withLineHeight(l: LineHeight | undefined, body: string): string {
-  if (l === undefined) return body;
+  // Unknown surroundings (page headers and footers): every block sets its own.
+  if (lh.ambient === null) return l === undefined ? body : setLineHeight(l, body);
+  const effective = l ?? lh.base;
+  return effective === lh.ambient ? body : setLineHeight(effective, body);
+}
+
+function setLineHeight(l: LineHeight, body: string): string {
   if (l === "normal") return call("text", { "top-edge": str("ascender"), "bottom-edge": str("descender") }, body);
   return `css-line-height(${num(l)}, ${body})`;
+}
+
+/** Runs `emit` with `base` and `ambient` set, restoring them afterwards. */
+function withLh<T>(next: Partial<typeof lh>, emit: () => T): T {
+  const saved = { ...lh };
+  Object.assign(lh, next);
+  try {
+    return emit();
+  } finally {
+    Object.assign(lh, saved);
+  }
+}
+
+/**
+ * The line height most of a table's text uses, when setting it around the
+ * whole table changes nothing else: no lists or raw blocks, whose text is
+ * not in a paragraph that would set its own.
+ */
+function tableLineHeight(node: Extract<Block, { kind: "table" }>): LineHeight | undefined {
+  const counts = new Map<LineHeight, number>();
+  let safe = true;
+  const visit = (blocks: readonly Block[]): void => {
+    for (const b of blocks) {
+      if (!safe) return;
+      if (b.kind === "list" || b.kind === "raw-block") safe = false;
+      else if (b.kind === "paragraph" || b.kind === "heading") {
+        const l = b.lineHeight ?? lh.base;
+        counts.set(l, (counts.get(l) ?? 0) + 1);
+      } else if (b.kind === "table") [...(b.header ?? []), ...b.body, ...(b.footer ?? [])].forEach((r) => r.cells.forEach((c) => visit(c.children)));
+      else if (b.kind === "grid") b.cells.forEach(visit);
+      else if (b.kind === "flow") b.items.forEach((i) => visit(i.children));
+      else if ("children" in b) visit(b.children as Block[]);
+    }
+  };
+  for (const r of [...(node.header ?? []), ...node.body, ...(node.footer ?? [])]) for (const c of r.cells) visit(c.children);
+  if (!safe) return undefined;
+  const [top] = [...counts].sort((a, b) => b[1] - a[1]);
+  return lh.ambient !== null && top && top[0] !== lh.ambient && top[1] >= 4 ? top[0] : undefined;
 }
 
 /** Joins content values; a code block concatenates its expressions. */
@@ -256,6 +313,25 @@ function gridCell(nodes: Block[]): string {
   return seq(body);
 }
 
+/**
+ * List items. Typst drops a block's spacing at the edges of an item, so the
+ * gap CSS keeps between items (the larger of one's bottom margin and the next
+ * one's top margin, as `space-y-*` sets) is added as fixed space at the end of
+ * each item instead.
+ */
+function listItems(items: Block[][]): string[] {
+  const positive = (l: Length | undefined) => (l && l.value > 0 ? l : undefined);
+  return items.map((item, i) => {
+    const last = item.at(-1);
+    const first = items[i + 1]?.[0];
+    const below = positive(last && edgeMargin(last, "below"));
+    const above = positive(first && edgeMargin(first, "above"));
+    const gap = below && above ? (below.unit === above.unit && above.value > below.value ? above : below) : (below ?? above);
+    if (!gap) return blocks(item);
+    return seq([...emitBlocks(item), `v(${length(gap)}, weak: false)`]);
+  });
+}
+
 function blocks(nodes: Block[]): string {
   return seq(emitBlocks(nodes));
 }
@@ -287,6 +363,10 @@ function emitBlocks(nodes: Block[]): string[] {
         out.push(`v(${length(below)} + ${length(above)})`);
       } else out.push(`v(${length(above)})`);
     }
+    // CSS keeps a block's top margin after a forced page break; Typst drops
+    // spacing at the top of a page unless it is fixed space.
+    const top = prev?.kind === "pagebreak" ? edgeMargin(node, "above") : undefined;
+    if (top && top.value > 0) out.push(`v(${length(top)}, weak: false)`);
     out.push(emitBlock(node));
     prev = node;
   }
@@ -365,7 +445,7 @@ function emitBlockBody(node: Block): string {
     case "list": {
       // CSS markers hang outside the content box, in the list's padding: a
       // zero-width box right-aligns them just left of the text.
-      const items = node.items.map(blocks);
+      const items = listItems(node.items);
       const hang = (marker: string) => `box(width: 0pt, align(right, ${marker} + h(0.5em)))`;
       const layout = { indent: "0pt", "body-indent": "0pt" };
       if (node.ordered) {
@@ -419,9 +499,15 @@ function emitBlockBody(node: Block): string {
       return blocks(node.children);
     case "table": {
       if (shared?.tables.has(node)) return tableCall(node, shared.names, shared.columns);
-      const names = node.fillAuto ? cellNames(node) : undefined;
-      const table = tableCall(node, names?.names);
-      return names ? autoTableLayout(node, names, table) : table;
+      const hoisted = tableLineHeight(node);
+      const emit = () => {
+        const names = node.fillAuto ? cellNames(node) : undefined;
+        const table = tableCall(node, names?.names);
+        // Cells named in `autoTableLayout` are placed in the table, so they get its line height too.
+        const set = hoisted === undefined ? table : setLineHeight(hoisted, table);
+        return names ? autoTableLayout(node, names, set) : set;
+      };
+      return hoisted === undefined ? emit() : withLh({ ambient: hoisted }, emit);
     }
     case "grid":
       return call(
@@ -582,9 +668,9 @@ function spansCut(body: TableRow[], cut: number): boolean {
   return body.slice(0, cut).some((row, r) => row.cells.some((c) => r + (c.rowspan ?? 1) > cut));
 }
 
-function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableCell, string>; columns: string[][] } {
+function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableCell, string>; columns: TableCell[][] } {
   const names = new Map<TableCell, string>();
-  const columns: string[][] = node.columns.map(() => []);
+  const columns: TableCell[][] = node.columns.map(() => []);
   let k = 0;
   for (const section of [node.header ?? [], node.body, node.footer ?? []]) {
     // Rows still covered by a rowspan from above, per column.
@@ -596,7 +682,7 @@ function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableC
         const name = `c${k++}`;
         names.set(c, name);
         const span = c.colspan ?? 1;
-        if (span === 1 && node.columns[col] === "auto") columns[col]?.push(name);
+        if (span === 1 && node.columns[col] === "auto") columns[col]?.push(c);
         for (let j = 0; j < span; j++) taken[col + j] = c.rowspan ?? 1;
         col += span;
       }
@@ -612,16 +698,16 @@ function cellNames(node: Extract<Block, { kind: "table" }>): { names: Map<TableC
  * proportional to it. When the content does not fit, Typst's own `auto`
  * sizing takes over (it wraps the widest columns first, as browsers do).
  */
-function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names: Map<TableCell, string>; columns: string[][] }, table: string, fill = true): string {
+function autoTableLayout(node: Extract<Block, { kind: "table" }>, cells: { names: Map<TableCell, string>; columns: TableCell[][] }, table: string, fill = true): string {
   const all = [...(node.header ?? []), ...node.body, ...(node.footer ?? [])].flatMap((r) => r.cells);
   const inset = node.inset ?? { value: 0, unit: "pt" as const };
   const pad = "unit" in inset ? `2 * ${length(inset)}` : [inset.left, inset.right].map((l) => (l ? length(l) : "0pt")).join(" + ");
   const autos = node.columns.flatMap((c, i) => (c === "auto" ? [i] : []));
   const fixed = node.columns.flatMap((c) => (c === "auto" ? [] : [typeof c === "object" && c.unit === "%" && !c.offset ? `${num(c.value)}% * size.width` : size(c)]));
   const lines = [
-    ...all.map((c) => `let ${cells.names.get(c)} = ${blocks(c.children)}`),
+    ...all.map((c) => `let ${cells.names.get(c)} = ${cellContent(c.children)}`),
     ...autos.map((i) => {
-      const list = cells.columns[i]!;
+      const list = widestCandidates(cells.columns[i]!).map((c) => cells.names.get(c)!);
       return `let m${i} = (${list.join(", ")}${list.length === 1 ? "," : ""}).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + ${pad}`;
     }),
     `let need = ${autos.map((i) => `m${i}`).join(" + ")}`,
@@ -646,6 +732,30 @@ function rows(rs: TableRow[], inset?: Length | Sides<Length>, names?: Map<TableC
   });
 }
 
+/**
+ * A cell's content. A cell holding one plain paragraph gets its text without
+ * `par(…)`: Typst lays out a cell's inline content with the same paragraph
+ * settings, and an explicit paragraph element per cell cost a third of the
+ * memory of a long table. Only for a single paragraph: two bare ones in a
+ * row would merge into one.
+ */
+function cellContent(children: Block[]): string {
+  const bare = bareParagraph(children);
+  return bare ?? blocks(children);
+}
+
+function bareParagraph(children: Block[]): string | undefined {
+  if (children.length !== 1) return undefined;
+  const only = children[0]!;
+  if (only.kind === "styled-block") {
+    const inner = bareParagraph(only.children);
+    return inner && call("text", textArgs(only.style), inner);
+  }
+  if (only.kind !== "paragraph" || only.justify !== undefined || only.indent || only.margins) return undefined;
+  const body = inlines(only.children);
+  return withLineHeight(only.lineHeight, only.align ? `align(${align(only.align)}, ${body})` : body);
+}
+
 function cell(c: TableCell, strut?: string, name?: string): string {
   const named = {
     colspan: c.colspan && c.colspan > 1 ? num(c.colspan) : undefined,
@@ -657,7 +767,7 @@ function cell(c: TableCell, strut?: string, name?: string): string {
     stroke: c.stroke && `(${(["top", "right", "bottom", "left"] as const).filter((k) => c.stroke![k]).map((k) => `${k}: ${stroke(c.stroke![k]!)}`).join(", ")})`,
   };
   const label = cellLabels.get(c);
-  const content = label ? `[#metadata(none) <${label}>] + ${name ?? blocks(c.children)}` : (name ?? blocks(c.children));
+  const content = label ? `[#metadata(none) <${label}>] + ${name ?? cellContent(c.children)}` : (name ?? cellContent(c.children));
   const body = strut ? call("grid", { columns: "(0pt, 1fr)" }, strut, content) : content;
   return Object.values(named).some((v) => v !== undefined) ? call("table.cell", named, body) : body;
 }
@@ -696,7 +806,8 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
     breakable: s.breakable === undefined ? undefined : String(s.breakable),
   };
   const hpad = [s.inset?.left, s.inset?.right].filter((l): l is Length => !!l).map(length);
-  const width = s.width && (s.contentWidth && hpad.length ? [size(s.width), ...hpad].join(" + ") : size(s.width));
+  const base = s.maxWidth ? "w" : s.width && size(s.width);
+  const width = base && (s.contentWidth && hpad.length ? [base, ...hpad].join(" + ") : base);
   // `min-height`: measured, so a box that fits gets a definite height (in which
   // fractional spacing and bottom-anchored children work) and a taller one breaks freely.
   const min = s.minHeight && !s.height ? outer(s.minHeight) : undefined;
@@ -711,7 +822,7 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
   };
   const content = min ? "body(h != auto)" : body;
   // Spacing set inside a `layout` does not reach the surrounding flow: wrapped boxes get it outside.
-  const wrapped = !!(min || s.image || s.shadows?.length);
+  const wrapped = !!(min || s.image || s.shadows?.length || s.maxWidth);
   const inner = wrapped ? { breakable: spacing.breakable } : spacing;
   let b = s.image ? withBackground(s, args, inner, content) : call("block", { ...args, ...inner }, content);
   if (s.shadows?.length) b = shadowed(b, s);
@@ -719,6 +830,10 @@ function boxBlock(s: BoxStyle, children: Block[]): string {
     const probe = call("block", { ...args, height: undefined, fill: undefined }, "body(false)");
     // `free`: whether flex-column spacers may take the box's spare height.
     b = ["layout(size => {", indent(`let body(free) = ${body}`), `  let h = measure(${probe}, width: size.width).height`, `  let h = if h < ${min} { ${min} } else { auto }`, indent(b), "})"].join("\n");
+  }
+  if (s.maxWidth) {
+    const pct = s.width && s.width !== "auto" && s.width.unit === "%" ? s.width.value / 100 : 1;
+    b = ["layout(size => {", `  let w = calc.min(size.width${pct === 1 ? "" : ` * ${num(pct)}`}, ${length(s.maxWidth)})`, indent(b), "})"].join("\n");
   }
   if (s.align) b = `align(${align(s.align)}, ${b})`;
   return wrapped && (spacing.above || spacing.below) ? call("block", { above: spacing.above, below: spacing.below }, b) : b;

@@ -22,7 +22,7 @@ exports[`emitDocument > emits code-mode Typst 1`] = `
     linebreak()
     link("https://example.com", "@example")
   }))
-  table(columns: (1fr, auto, auto), table.header(repeat: true, table.cell(colspan: 2, par(strong("Ítem"))), []), table.cell(rowspan: 2, par("A")), [], table.cell(align: right, fill: rgb("#eeeeee"), []), [], [])
+  table(columns: (1fr, auto, auto), table.header(repeat: true, table.cell(colspan: 2, strong("Ítem")), []), table.cell(rowspan: 2, "A"), [], table.cell(align: right, fill: rgb("#eeeeee"), []), [], [])
   align(center, block(inset: (top: 4pt), fill: rgb("#fafafa"), breakable: false, align(start, enum(start: 3, indent: 0pt, body-indent: 0pt, numbering: n => box(width: 0pt, align(right, numbering("1.", n) + h(0.5em))), par("uno"), []))))
   pagebreak(weak: true)
   raw(block: true, lang: "ts", "const a = \\"b\\";\\n")

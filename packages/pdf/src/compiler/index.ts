@@ -21,5 +21,6 @@ export {
   TypstError,
   TypstQueueFullError,
   TypstTimeoutError,
+  TypstMemoryError,
 } from "./errors.js";
 export { parseDiagnostics } from "./diagnostics.js";

@@ -34,22 +34,22 @@ exports[`official compiler > matches the invoice snapshot 1`] = `
     "Santiago"
   })))
   layout(size => {
-    let c0 = text(weight: "bold", par("Descripción"))
-    let c1 = text(weight: "bold", par("Cant."))
-    let c2 = text(weight: "bold", par("Precio"))
-    let c3 = text(weight: "bold", par("Total"))
-    let c4 = par("Servicio *premium* con $variables$ y #hashtags")
-    let c5 = par("1")
-    let c6 = par("$100")
-    let c7 = par("$100")
-    let c8 = par("Licencias [anual]")
-    let c9 = par("2")
-    let c10 = par("$50")
-    let c11 = par("$100")
-    let c12 = par("Descuento")
-    let c13 = par("-$10")
-    let c14 = par("Total")
-    let c15 = par(strong("$190"))
+    let c0 = text(weight: "bold", "Descripción")
+    let c1 = text(weight: "bold", "Cant.")
+    let c2 = text(weight: "bold", "Precio")
+    let c3 = text(weight: "bold", "Total")
+    let c4 = "Servicio *premium* con $variables$ y #hashtags"
+    let c5 = "1"
+    let c6 = "$100"
+    let c7 = "$100"
+    let c8 = "Licencias [anual]"
+    let c9 = "2"
+    let c10 = "$50"
+    let c11 = "$100"
+    let c12 = "Descuento"
+    let c13 = "-$10"
+    let c14 = "Total"
+    let c15 = strong("$190")
     let m1 = (c1, c5, c9).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + 3pt + 3pt
     let m2 = (c2, c6, c10).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + 3pt + 3pt
     let m3 = (c3, c7, c11, c13, c15).fold(0pt, (a, c) => calc.max(a, measure(c).width)) + 3pt + 3pt
@@ -64,6 +64,7 @@ exports[`official compiler > matches the invoice snapshot 1`] = `
     link("https://example.com/pay?a=1&b=2", "example.com")
   })))
   pagebreak(weak: true)
+  v(9.96pt, weak: false)
   text(size: 8pt, {
     block(width: 100%, above: 9.96pt, below: 9.96pt, heading(level: 2, text(size: 12pt, weight: "bold", "Términos")))
     block(width: 100%, above: 8pt, below: 8pt, par(justify: true, "Lorem ipsum \\\\ dolor // sit @amet <label>."))
