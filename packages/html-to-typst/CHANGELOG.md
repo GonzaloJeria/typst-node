@@ -1,5 +1,11 @@
 # @typdf/html-to-typst
 
+## 0.3.2
+
+### Patch Changes
+
+- 6fcf60f: SVG donut charts drawn with a negative `stroke-dashoffset` no longer come out scrambled in Chrome and Preview, and a `w-full` flex item now shrinks to make room for its siblings instead of pushing them off the page.
+
 ## 0.3.1
 
 ### Patch Changes
