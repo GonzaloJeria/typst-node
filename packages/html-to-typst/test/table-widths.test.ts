@@ -111,3 +111,11 @@ describe("input limits", () => {
     expect(source).toContain("100000pt");
   });
 });
+
+describe("list item spacing", () => {
+  it("keeps the gap between items that Typst drops at item edges", () => {
+    const { source: typst } = htmlToTypst(`<ol><li style="margin-bottom:4px">a</li><li>b</li></ol>`);
+    expect(typst).toContain("v(3pt, weak: false)");
+    expect(typst.match(/weak: false/g)).toHaveLength(1);
+  });
+});

@@ -313,6 +313,25 @@ function gridCell(nodes: Block[]): string {
   return seq(body);
 }
 
+/**
+ * List items. Typst drops a block's spacing at the edges of an item, so the
+ * gap CSS keeps between items (the larger of one's bottom margin and the next
+ * one's top margin, as `space-y-*` sets) is added as fixed space at the end of
+ * each item instead.
+ */
+function listItems(items: Block[][]): string[] {
+  const positive = (l: Length | undefined) => (l && l.value > 0 ? l : undefined);
+  return items.map((item, i) => {
+    const last = item.at(-1);
+    const first = items[i + 1]?.[0];
+    const below = positive(last && edgeMargin(last, "below"));
+    const above = positive(first && edgeMargin(first, "above"));
+    const gap = below && above ? (below.unit === above.unit && above.value > below.value ? above : below) : (below ?? above);
+    if (!gap) return blocks(item);
+    return seq([...emitBlocks(item), `v(${length(gap)}, weak: false)`]);
+  });
+}
+
 function blocks(nodes: Block[]): string {
   return seq(emitBlocks(nodes));
 }
@@ -422,7 +441,7 @@ function emitBlockBody(node: Block): string {
     case "list": {
       // CSS markers hang outside the content box, in the list's padding: a
       // zero-width box right-aligns them just left of the text.
-      const items = node.items.map(blocks);
+      const items = listItems(node.items);
       const hang = (marker: string) => `box(width: 0pt, align(right, ${marker} + h(0.5em)))`;
       const layout = { indent: "0pt", "body-indent": "0pt" };
       if (node.ordered) {
