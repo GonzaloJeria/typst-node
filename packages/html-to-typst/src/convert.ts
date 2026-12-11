@@ -483,6 +483,15 @@ export class Converter {
         const w = parseLength(cs.props.get("width") ?? cs.props.get("flex-basis") ?? "", ctx);
         return w ?? "auto";
       });
+      // Percentage widths that leave no room for the other items shrink
+      // (flex-shrink: 1), so `w-full` next to an icon takes what's left.
+      const percent = (c: Size) => typeof c === "object" && c.unit === "%";
+      const total = columns.reduce((sum, c) => sum + (percent(c) ? (c as Length).value : 0), 0);
+      if (columns.length > 1 && total >= 100 && !(style.props.get("flex-wrap") ?? "").startsWith("wrap")) {
+        columns = columns.map((c, i) =>
+          percent(c) && childStyles[i]!.props.get("flex-shrink") !== "0" ? { value: (c as Length).value / 100, unit: "fr" as const } : c,
+        );
+      }
     } else {
       this.#flexAlignmentUnsupported(style, "display: grid");
       columns = parseTrackList(style.props.get("grid-template-columns") ?? "", ctx);
@@ -1201,7 +1210,29 @@ function svgDataUri(el: Element, color: string | undefined): string {
   // `currentColor` resolves against the CSS color around the inline SVG.
   const c = color && parseColor(color);
   if (c) markup = markup.replace(/currentColor/gi, c);
+  markup = markup.replace(/<[a-z][^>]*stroke-dashoffset[^>]*>/gi, positiveDashOffset);
   return `data:image/svg+xml;base64,${Buffer.from(markup, "utf8").toString("base64")}`;
+}
+
+/**
+ * Rewrites a negative `stroke-dashoffset` as the equivalent positive one.
+ * The PDF keeps the offset as the dash phase, and several viewers (Chrome,
+ * Preview) draw a negative phase wrong: donut charts come out scrambled.
+ */
+function positiveDashOffset(tag: string): string {
+  const find = (name: string) =>
+    new RegExp(`(${name}\\s*=\\s*["']|${name}\\s*:\\s*)([^"';]+)`, "i");
+  const offset = tag.match(find("stroke-dashoffset"));
+  const array = tag.match(find("stroke-dasharray"));
+  if (!offset || !array) return tag;
+  const value = Number.parseFloat(offset[2]!);
+  const dashes = array[2]!.split(/[\s,]+/).filter(Boolean).map(Number);
+  if (!(value < 0) || dashes.some((d) => !(d >= 0))) return tag;
+  let period = dashes.reduce((a, b) => a + b, 0);
+  if (dashes.length % 2) period *= 2; // an odd list repeats to an even one
+  if (!(period > 0)) return tag;
+  const positive = Math.round((((value % period) + period) % period) * 1000) / 1000;
+  return tag.replace(find("stroke-dashoffset"), `$1${positive}`);
 }
 
 /** Takes the vertical margins off a single block, to put them on a wrapper. */
