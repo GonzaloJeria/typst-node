@@ -16,7 +16,7 @@
  * Side-by-side images (Chrome | library | diff) go to __report__/.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -63,8 +63,35 @@ async function inlineStyles(html: string): Promise<string> {
 }
 
 /**
+ * Typst's own fonts (Libertinus Serif is the library's serif) from the
+ * typst-assets crate, when Cargo has fetched it; DejaVu Serif otherwise.
+ */
+function typstFontsDir(): string | undefined {
+  const registry = path.join(process.env.CARGO_HOME ?? path.join(process.env.HOME ?? "/root", ".cargo"), "registry", "src");
+  if (!existsSync(registry)) return undefined;
+  for (const index of readdirSync(registry)) {
+    const crates = readdirSync(path.join(registry, index)).filter((d) => d.startsWith("typst-assets-")).sort().reverse();
+    for (const c of crates) {
+      const dir = path.join(registry, index, c, "files", "fonts");
+      if (existsSync(path.join(dir, "LibertinusSerif-Regular.otf"))) return dir;
+    }
+  }
+  return undefined;
+}
+const TYPST_FONTS = typstFontsDir();
+
+/** Only Libertinus: the crate's other fonts would capture generic families. */
+function libertinusDir(from: string): string {
+  const dir = path.join(REPORT, ".fonts");
+  mkdirSync(dir, { recursive: true });
+  for (const f of readdirSync(from)) if (f.startsWith("LibertinusSerif-")) copyFileSync(path.join(from, f), path.join(dir, f));
+  return dir;
+}
+if (!TYPST_FONTS) console.warn("typst-assets fonts not found: Chrome gets DejaVu Serif for serif, scores will differ");
+
+/**
  * Makes Chromium use the library's bundled Inter wherever a sans-serif font is
- * asked for, and DejaVu Serif (which the library is also given) for serif.
+ * asked for, and the library's serif (Libertinus Serif) for serif.
  */
 function fontconfig(): string {
   const file = path.join(REPORT, "fonts.conf");
@@ -78,10 +105,13 @@ function fontconfig(): string {
 <fontconfig>
   <dir>${bundledFontsDir}</dir>
   <dir>/usr/share/fonts/truetype/dejavu</dir>
+  ${TYPST_FONTS ? `<dir>${libertinusDir(TYPST_FONTS)}</dir>` : ""}
   <cachedir>${path.join(REPORT, ".fccache")}</cachedir>
   ${alias(sans, "Inter")}
   ${alias(mono, "DejaVu Sans Mono")}
-  ${alias(SERIF, "DejaVu Serif")}
+  <!-- Unknown families (e.g. Chrome's system-ui) fall back to Inter, like the library. -->
+  <match target="pattern"><edit name="family" mode="append_last"><string>Inter</string></edit></match>
+  ${alias(SERIF, TYPST_FONTS ? "Libertinus Serif" : "DejaVu Serif")}
 </fontconfig>`);
   return file;
 }
@@ -193,7 +223,8 @@ describe.skipIf(!CHROMIUM)("output compared with Chrome", () => {
   // Same serif font as Chromium (Libertinus, the library's default, is not a system font).
   const renderer = new PdfRenderer({
     cli: { creationTimestamp: 0, fonts: [{ dir: DEJAVU }] },
-    defaults: { genericFamilies: { serif: ["DejaVu Serif"] } },
+    // Without Libertinus for Chrome, both sides use DejaVu Serif.
+    ...(TYPST_FONTS ? {} : { defaults: { genericFamilies: { serif: ["DejaVu Serif"] } } }),
   });
 
   beforeAll(async () => {
