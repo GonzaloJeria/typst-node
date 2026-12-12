@@ -15,6 +15,22 @@ Linux (x64/arm64, any distro including Alpine), macOS (x64/arm64) and Windows
 On other platforms, or if optional dependencies were skipped, it falls back to
 the official [`typst`](https://github.com/typst/typst/releases) CLI on the PATH.
 
+## Hosted API
+
+Don't want to run it yourself? [typdf.dev](https://typdf.dev) runs the same
+engine as an HTTP API, with 100 free PDFs a month:
+
+```sh
+curl https://api.typdf.dev/v1/render \
+  -H "Authorization: Bearer $TYPDF_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"html": "<h1 class=\"text-3xl font-bold\">Hello</h1>"}' \
+  -o hello.pdf
+```
+
+See the [API reference](https://typdf.dev/docs) and the
+[Node.js invoice guide](https://typdf.dev/guides/invoice-pdf-nodejs).
+
 ## Usage
 
 ```ts

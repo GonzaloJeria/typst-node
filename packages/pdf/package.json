@@ -11,7 +11,11 @@
     "handlebars",
     "tailwind",
     "invoice",
-    "report"
+    "report",
+    "html-to-pdf-api",
+    "pdf-generation",
+    "tailwindcss",
+    "nodejs"
   ],
   "author": "Gonzalo Jeria (https://github.com/GonzaloJeria)",
   "type": "module",
@@ -21,7 +25,7 @@
     "url": "git+https://github.com/GonzaloJeria/typst-node.git",
     "directory": "packages/pdf"
   },
-  "homepage": "https://github.com/GonzaloJeria/typst-node/tree/main/packages/pdf#readme",
+  "homepage": "https://typdf.dev",
   "bugs": "https://github.com/GonzaloJeria/typst-node/issues",
   "sideEffects": false,
   "files": [

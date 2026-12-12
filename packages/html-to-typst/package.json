@@ -7,7 +7,9 @@
     "html",
     "css",
     "transpiler",
-    "pdf"
+    "pdf",
+    "html-to-pdf",
+    "tailwindcss"
   ],
   "author": "Gonzalo Jeria (https://github.com/GonzaloJeria)",
   "type": "module",
@@ -17,7 +19,7 @@
     "url": "git+https://github.com/GonzaloJeria/typst-node.git",
     "directory": "packages/html-to-typst"
   },
-  "homepage": "https://github.com/GonzaloJeria/typst-node/tree/main/packages/html-to-typst#readme",
+  "homepage": "https://typdf.dev",
   "bugs": "https://github.com/GonzaloJeria/typst-node/issues",
   "sideEffects": false,
   "files": [
