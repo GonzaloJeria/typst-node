@@ -6,6 +6,9 @@ Generación de PDF en Node.js sin navegador: HTML/CSS → Typst → PDF.
 npm i @typdf/pdf
 ```
 
+¿Prefieres no hostearlo? [typdf.dev](https://typdf.dev) ofrece el mismo motor
+como API HTTP, con 100 PDFs gratis al mes: [documentación](https://typdf.dev/docs).
+
 | Paquete | Qué es |
 |---|---|
 | [`@typdf/pdf`](packages/pdf) | **Lo que instalas.** `htmlToPdf()` / `PdfRenderer` (transpila, resuelve imágenes —data URI, archivos locales acotados a `baseDir`, HTTP con protección SSRF— y compila); templates Handlebars + Tailwind desde archivos o base de datos (`createTemplates`), Google Fonts y la CLI `typdf` con vista previa en vivo; y el compilador: `CliBackend` (binario oficial de Typst por documento) y `SidecarBackend` (procesos Typst persistentes) |
