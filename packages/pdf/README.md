@@ -12,7 +12,7 @@ The Typst engine ships as a prebuilt binary for Linux (x64/arm64, including
 Alpine), macOS (x64/arm64) and Windows (x64). No Chromium, no system packages.
 
 > **Prefer an API?** [typdf.dev](https://typdf.dev) runs this engine as a
-> hosted HTTP API, with 100 free PDFs a month. See the
+> hosted HTTP API, with 200 free PDFs a month. See the
 > [API reference](https://typdf.dev/docs).
 
 ## Quick start

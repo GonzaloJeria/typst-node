@@ -19,7 +19,7 @@ const { pdf, warnings } = await htmlToPdf(
 ```
 
 **Hosted API:** [typdf.dev](https://typdf.dev) runs the same engine as an HTTP
-API, with 100 free PDFs a month. See the [API reference](https://typdf.dev/docs).
+API, with 200 free PDFs a month. See the [API reference](https://typdf.dev/docs).
 
 ## Packages
 
