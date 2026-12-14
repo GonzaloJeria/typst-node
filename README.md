@@ -65,4 +65,4 @@ pnpm test:chrome  # fidelity against Chromium (needs Chromium; not in CI)
 
 ## License
 
-MIT © Gonzalo Jeria
+MIT © typdf

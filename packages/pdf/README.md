@@ -170,4 +170,4 @@ runs the official `typst` binary once per document.
 
 ## License
 
-MIT © Gonzalo Jeria
+MIT © typdf

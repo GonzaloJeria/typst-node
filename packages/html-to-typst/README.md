@@ -20,4 +20,4 @@ inject Typst code. Anything that can't be rendered is reported in `warnings`.
 
 Hosted HTML to PDF API: [typdf.dev](https://typdf.dev).
 
-MIT © Gonzalo Jeria
+MIT © typdf

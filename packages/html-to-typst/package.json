@@ -11,7 +11,7 @@
     "html-to-pdf",
     "tailwindcss"
   ],
-  "author": "Gonzalo Jeria (https://github.com/GonzaloJeria)",
+  "author": "typdf (https://typdf.dev)",
   "type": "module",
   "license": "MIT",
   "repository": {
